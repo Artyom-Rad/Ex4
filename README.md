@@ -3,7 +3,7 @@
 A small WiFi camera car that drives itself along a dashed line on hand-drawn
 tracks, and a simulator of the car and the tracks.
 
-**Status:** step 6 of 7. The steering is being adjusted to the turning radii that were
+**Status:** step 6 of 7. The steering is planned with the turning radii that were
 measured last, see [docs/measured-car.md](docs/measured-car.md). The car drives by what its
 camera sees, and every run is saved. Driving forward and steering were tested on the real car. It has
 not driven by itself yet.
@@ -120,20 +120,25 @@ videos play at a constant 25 frames per second.
 
 ### How it steers
 
-`steering = 50 + (0.3 * slope + 3 * offset) * 25 / 45`, limited to 0-100. The slope is
-the direction from the orange dot to the blue dot, in degrees to the right. The offset
-is how far the lane center is to the right of the car, in cm, 10 cm ahead. Before that,
-the points are moved to where they will be when the command takes effect.
+The car plans a short way ahead for every frame:
 
-Left turns start earlier, because the car turns widely to the left. The circle through a
-lane point ahead has the radius `distance² / (2 * right)`. If a point 10 to 25 cm ahead
-needs at least 70% of the largest left wheel angle, the car turns left at once.
+1. **Remember.** The dashes and border lines of the last 1.8 seconds are kept, because in
+   a narrow turn the lines beside the car are already outside the picture.
+2. **Try.** A drive of about 36 cm has 5 parts, and each part is full left, straight or
+   full right. That gives 3⁵ = 243 drives. The car model tells where each one leads.
+3. **Score.** A drive costs more if a wheel comes closer than 2.5 cm to a border, if it is
+   far from the dashed line, if it ends in another direction than the line, and if the
+   steering changes often. Getting farther along the line costs less.
+4. **Act.** Only the first part of the cheapest drive is used. The next frame plans again.
+
+The plan starts where the car will be when the command takes effect. The orange and blue
+dots are shown on the video, but the steering does not come from the slope between them.
 
 | State | When | What the car does |
 |---|---|---|
-| Follow | The dashed line is close | Steers by the formula |
-| Finish turn | The line is lost in a turn | Follows the line it remembers, or holds the steering for up to 0.5 s |
-| Align | Only border lines are visible | Steers to the center between them |
+| Follow | The dashed line is close | Plans along the dashed line |
+| Finish turn | The line is lost in a turn | Plans with the lines it remembers, for up to 1 s, or 0.5 s without any line |
+| Align | Only border lines are visible | Plans along the center between them |
 | Stopped | Nothing to follow | Stops, and drives on when a line is visible again |
 
 ### Turns and laps

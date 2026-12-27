@@ -123,8 +123,9 @@ class Pipeline:
                 result = self._result_slot.take(max(0.0, next_repeat - time.perf_counter()))
                 if result is not None and self._is_fresh(result):
                     newest = result
-                    decided = self._decide(
-                        result.detection, result.captured_at, time.perf_counter())
+                    # The command leaves only when the decision is ready.
+                    decided = self._decide(result.detection, result.captured_at,
+                                           time.perf_counter() + config.DECISION_TIME)
                 # Checked after deciding, because deciding also takes time.
                 may_drive = newest is not None and self._is_fresh(newest)
                 command = decided if may_drive else STOP

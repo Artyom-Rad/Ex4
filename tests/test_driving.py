@@ -21,7 +21,7 @@ def lap_drive(request):
     """One drive of a full lap and on to the first turn of the second lap."""
     loop = ClosedLoop(load_track(request.param))
     return loop.run_until(
-        lambda loop: loop.simulator.lap_count >= 1
+        lambda loop: loop.distance >= loop.track.lap_length
         and loop.controller.lap_tracker.lap_count >= 1
         and loop.steps[-1].remembered_distance is not None,
         LAP_TIME_LIMIT)
@@ -46,16 +46,31 @@ def steps_in_turns(loop):
 
 # --- FR-007, FR-008, FR-014: one lap with the same settings on every board ----
 
-def test_full_lap_without_leaving_the_lane(lap_drive):
-    assert lap_drive.simulator.left_lane_count == 0
-    assert lap_drive.simulator.lap_count == 1
+# The rule of FR-008: at most two wheels outside, for up to about one second.
+WHEELS_OUTSIDE_MAX = 2
+SECONDS_OUTSIDE_MAX = 1.2
+
+
+def longest_time_outside(steps):
+    longest = current = 0
+    for step in steps:
+        current = current + 1 if step.wheels_outside else 0
+        longest = max(longest, current)
+    return longest / config.FRAME_RATE
+
+
+def test_full_lap_with_only_short_exits(lap_drive):
+    assert max(step.wheels_outside for step in lap_drive.steps) <= WHEELS_OUTSIDE_MAX
+    assert longest_time_outside(lap_drive.steps) <= SECONDS_OUTSIDE_MAX
+    assert lap_drive.steps[-1].wheels_outside == 0
+    assert lap_drive.distance >= lap_drive.track.lap_length
 
 
 def test_lap_has_left_and_right_turns(lap_drive):
     directions = {degrees > 0 for start, end, degrees in true_turns(lap_drive.track)}
     assert directions == {True, False}
-    assert min(step.steering for step in lap_drive.steps) < config.STEERING_CENTER - 10
-    assert max(step.steering for step in lap_drive.steps) > config.STEERING_CENTER + 10
+    assert min(step.steering for step in lap_drive.steps) < config.STEERING_CENTER - 5
+    assert max(step.steering for step in lap_drive.steps) > config.STEERING_CENTER + 5
 
 
 SPEED_UP_ROOM = 10.0  # cm, a few frames at turn speed

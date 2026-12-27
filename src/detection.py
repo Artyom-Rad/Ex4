@@ -11,7 +11,7 @@ All points are (forward, right) in centimeters from the middle of the rear axle.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import cv2
@@ -65,6 +65,8 @@ class Detection:
     red: Optional[np.ndarray]
     lane: list  # one LanePoint for each place where a border was found
     border_ahead: Optional[np.ndarray]  # where a border blocks the way to the line
+    # Every border pixel that was seen, as ground points.
+    border_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
 
     @property
     def sees_dashed_line(self) -> bool:
@@ -138,9 +140,12 @@ class LineDetector:
         line_mask = self._find_line_pixels(self._view.look(frame_image))
         candidates, border_mask = self._split_pieces(line_mask)
         dashes = self._join_dashes(candidates, border_mask)
+        rows, columns = np.nonzero(border_mask)
+        border_points = self._view.to_ground(columns, rows)
         if not dashes:
             lane, border_ahead = self._walk_between_borders(border_mask)
-            return Detection([], np.empty((0, 2)), None, None, None, None, lane, border_ahead)
+            return Detection([], np.empty((0, 2)), None, None, None, None, lane, border_ahead,
+                             border_points)
 
         yellow_line = _yellow_line(dashes)
         whole_dashes = [dash for dash in dashes
@@ -155,7 +160,7 @@ class LineDetector:
         return Detection(
             dashes, yellow_line, yellow_line[0], next_dash.near, next_dash.far,
             farthest if sees_beyond_limit else None,
-            lane, border_ahead,
+            lane, border_ahead, border_points,
         )
 
     def _find_line_pixels(self, ground: np.ndarray) -> np.ndarray:

@@ -76,9 +76,9 @@ def simulation(tmp_path_factory):
     real_send, real_save_run = Simulator.send, main.save_run
 
     class RecordingController(Controller):
-        def __init__(self, turn_speed, straight_speed):
+        def __init__(self, turn_speed, straight_speed, map_memory):
             record.speed_settings.append((turn_speed, straight_speed))
-            super().__init__(turn_speed, straight_speed)
+            super().__init__(turn_speed, straight_speed, map_memory)
 
         def decide(self, detection, captured_at, now):
             record.decide_calls.append((captured_at, now))

@@ -5,13 +5,10 @@ import numpy as np
 import pytest
 
 import config
-from car_model import real_speed
+from car_model import CarState, move_car, real_speed
 from commands import Command
-from controller import Controller, DrivingState, _early_turn
+from controller import Controller, DrivingState
 from detection import Dash, Detection, LanePoint
-
-LATER = 10.0  # long enough for the smoothing of the steering to settle
-
 
 def point(forward, right):
     return np.array([forward, right], dtype=float)
@@ -26,16 +23,6 @@ def dashed_line(middles, lane=()):
     return Detection(dashes, line, line[0], dashes[0].near, dashes[0].far, None, places, None)
 
 
-def dots(slope_degrees, offset):
-    """One dash with a known slope, and one lane point 10 cm ahead."""
-    orange = point(8, 0)
-    blue = orange + 3 * point(math.cos(math.radians(slope_degrees)),
-                              math.sin(math.radians(slope_degrees)))
-    lane = [LanePoint(point(config.CENTER_DISTANCE, offset), None, None)]
-    return Detection([Dash(orange, blue)], np.array([orange, blue]), orange, orange, blue,
-                     None, lane, None)
-
-
 def only_borders(lane=(), border_ahead=None):
     places = [LanePoint(point(*center), None, None) for center in lane]
     return Detection([], np.empty((0, 2)), None, None, None, None, places, border_ahead)
@@ -45,57 +32,46 @@ NOTHING = only_borders()
 LONG_STRAIGHT = dashed_line([(8, 0), (18, 0), (28, 0), (38, 0)])
 SHORT_STRAIGHT = dashed_line([(8, 0), (14, 0)])
 RIGHT_BEND = dashed_line([(8, 0), (13, 1), (17, 5)])
+# Borders alone that turn so sharply that the car has to steer at once.
+SHARP_RIGHT = only_borders(lane=[(6, 1), (9, 4), (11, 8), (12, 12)])
+SHARP_LEFT = only_borders(lane=[(6, -1), (9, -4), (11, -8), (12, -12)])
 
 
-def settled_command(detection, controller=None):
-    """The command of a standing car, after the smoothing has settled."""
-    controller = controller or Controller(0, 0)
-    controller.decide(detection, 0.0, 0.0)
-    return controller.decide(detection, LATER, LATER)
+def first_command(detection, controller=None):
+    """The command for one frame. A new car stands, and the plan is for turn speed."""
+    controller = controller or Controller()
+    return controller.decide(detection, 0.0, 0.0)
 
 
-# --- FR-013: the steering formula ---------------------------------------------
-
-@pytest.mark.parametrize("slope_degrees, offset, expected", [
-    (0.0, 0.0, 50.0),
-    (20.0, 0.0, 50 + (0.3 * 20) * 25 / 45),                  # 53.33
-    (0.0, 2.0, 50 + (3.0 * 2) * 25 / 45),                    # 53.33
-    (-30.0, -3.0, 50 + (0.3 * -30 + 3.0 * -3) * 25 / 45),    # 40
-    (45.0, 4.0, 50 + (0.3 * 45 + 3.0 * 4) * 25 / 45),        # 64.17
-    (-20.0, 3.0, 50 + (0.3 * -20 + 3.0 * 3) * 25 / 45),      # 51.67
-])
-def test_steering_equals_the_value_calculated_by_hand(slope_degrees, offset, expected):
-    assert (config.SLOPE_GAIN, config.CENTER_GAIN) == (0.3, 3.0)
-    command = settled_command(dots(slope_degrees, offset))
-    assert command.steering == pytest.approx(expected, abs=0.01)
-
-
-def test_offset_comes_from_the_line_when_no_border_is_seen():
-    detection = dashed_line([(10, 2), (16, 2)])
-    # The point of the line closest to 10 cm is 2 cm to the right, and the dash is straight.
-    assert settled_command(detection).steering == pytest.approx(50 + 6 * 25 / 45, abs=0.01)
-
-
-def test_steering_moves_gradually_to_the_new_value():
-    controller = Controller(0, 0)
-    detection = dots(0, 4)
-    target = 50 + 12 * 25 / 45
-    assert controller.decide(detection, 0.0, 0.0).steering == 50
-    steering = controller.decide(detection, 0.04, 0.04).steering
-    weight = 1 - math.exp(-0.04 / config.STEERING_SMOOTHING)
-    assert steering == pytest.approx(50 + (target - 50) * weight)
+def drive(controller, detection, first_frame, last_frame):
+    """Show the same picture in several frames in a row, and give the last command."""
+    for frame in range(first_frame, last_frame + 1):
+        moment = frame / config.FRAME_RATE
+        command = controller.decide(detection, moment, moment)
+    return command
 
 
 # --- FR-012: the steering scale -----------------------------------------------
 
-@pytest.mark.parametrize("slope_degrees, offset, limit", [(90, 30, 100), (-90, -30, 0)])
-def test_steering_is_limited_to_the_scale(slope_degrees, offset, limit):
-    assert settled_command(dots(slope_degrees, offset)).steering == limit
+@pytest.mark.parametrize("detection", [
+    only_borders(lane=[(8, 30), (12, 30), (16, 30)]),
+    only_borders(lane=[(8, -30), (12, -30), (16, -30)]),
+    dashed_line([(8, 0), (8, 20), (8, 40)]),
+    dashed_line([(8, 0), (8, -20), (8, -40)]),
+], ids=["far right", "far left", "sharp right", "sharp left"])
+def test_steering_stays_inside_the_scale(detection):
+    steering = first_command(detection).steering
+    assert config.STEERING_MIN <= steering <= config.STEERING_MAX
 
 
-def test_positive_steering_is_to_the_right():
-    assert settled_command(dots(0, 3)).steering > 50
-    assert settled_command(dots(0, -3)).steering < 50
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+def test_positive_steering_is_to_the_right(side):
+    detection = only_borders(lane=[(8, 3 * side), (12, 3 * side), (16, 3 * side)])
+    assert (first_command(detection).steering - 50) * side > 0
+
+
+def test_steering_goes_toward_the_dashed_line_when_no_border_is_seen():
+    assert first_command(dashed_line([(10, 3), (16, 3)])).steering > 50
 
 
 def test_invalid_input_is_rejected():
@@ -103,45 +79,6 @@ def test_invalid_input_is_rejected():
         Controller().decide(None, 0.0, 0.0)
     with pytest.raises(ValueError):
         Command(math.nan, 0)
-
-
-# --- Early left turns ---------------------------------------------------------
-# A point needs the wheel angle atan(WHEELBASE * 2 * right / distance ** 2). The share
-# is 0.7 of 13.63 degrees, so a left turn starts from 9.54 degrees.
-
-
-def test_point_that_needs_most_of_the_left_lock_starts_the_turn():
-    # distance ** 2 = 15 ** 2 + 6 ** 2 = 261, so atan(48 / 261) = 10.42 degrees.
-    line = np.array([point(12, 0), point(15, -6)])
-    assert _early_turn(line) == pytest.approx(-math.degrees(math.atan(48 / 261)))
-
-
-@pytest.mark.parametrize("forward, right", [
-    (15, 6),     # the mirrored point to the right
-    (8, -4),     # 8.9 cm away, closer than CENTER_DISTANCE, needs 21.8 degrees
-    (20, -18),   # 26.9 cm away, farther than EARLY_TURN_DISTANCE, needs 11.3 degrees
-    (15, -5),    # atan(40 / 250) = 9.09 degrees, below the share
-], ids=["right", "close", "far", "below share"])
-def test_point_that_does_not_start_an_early_turn(forward, right):
-    assert _early_turn(np.array([point(forward, right)])) == 0.0
-
-
-def with_lane(detection, *centers):
-    """The same detection with other lane points."""
-    return replace(detection, lane=[LanePoint(point(*center), None, None) for center in centers])
-
-
-@pytest.mark.parametrize("detection, degrees", [
-    # The formula asks for 0 and the point (15, -6) for 10.42 to the left.
-    (with_lane(dots(0, 0), (10, 0), (15, -6)), -math.degrees(math.atan(48 / 261))),
-    # The formula asks for 0.3 * -60 = -18, which is stronger and stays.
-    (with_lane(dots(-60, 0), (10, 0), (15, -6)), -18.0),
-    # A point to the right leaves the formula as it is.
-    (with_lane(dots(0, 0), (10, 0), (15, 6)), 0.0),
-], ids=["early turn", "formula is stronger", "right"])
-def test_early_turn_only_strengthens_a_left_command(detection, degrees):
-    command = settled_command(detection)
-    assert command.steering == pytest.approx(50 + degrees * 25 / 45, abs=0.01)
 
 
 # --- States -------------------------------------------------------------------
@@ -165,28 +102,29 @@ def test_far_dashed_line_is_not_followed_yet():
 
 
 def test_borders_alone_lead_to_align_at_turn_speed():
-    controller = Controller(0, 0)
+    controller = Controller(30, 80)
     detection = only_borders(lane=[(8, 2), (12, 2), (16, 2)])
-    command = settled_command(detection, controller)
+    command = first_command(detection, controller)
     assert controller.state is DrivingState.ALIGN
-    assert command.steering == pytest.approx(50 + 6 * 25 / 45, abs=0.01)
-    assert Controller(30, 80).decide(detection, 0.0, 0.0).speed == 30
+    assert command.steering > 50
+    assert command.speed == 30
 
 
-def test_border_ahead_keeps_turning_to_the_side_of_the_last_turn():
-    controller = Controller(0, 0)
-    settled_command(dots(-20, -3), controller)
-    command = controller.decide(only_borders(border_ahead=point(16, 0)), 20.0, 20.0)
+def test_old_turn_is_not_continued_after_the_lines_are_forgotten():
+    controller = Controller()
+    assert drive(controller, SHARP_LEFT, 0, 3).steering < 50
+    later = 20.0  # the remembered lines are forgotten by then
+    command = controller.decide(only_borders(border_ahead=point(16, 0)), later, later)
     assert controller.state is DrivingState.ALIGN
-    expected = 50 - config.SLOPE_GAIN * config.BLOCKED_SLOPE * 25 / 45
-    assert command.steering == pytest.approx(expected, abs=0.01)
+    assert command.steering == 50
 
 
 def test_nothing_visible_stops_and_keeps_the_steering():
     controller = Controller()
-    controller.decide(SHORT_STRAIGHT, 0.0, 0.0)
-    steering = controller.decide(dots(0, 1), 0.04, 0.04).steering
-    command = controller.decide(NOTHING, 0.08, 0.08)
+    steering = drive(controller, SHARP_RIGHT, 0, 2).steering
+    assert steering > 50
+    # Long after the last line, so that the turn is not finished.
+    command = controller.decide(NOTHING, 2.0, 2.0)
     assert controller.state is DrivingState.STOPPED
     assert command == Command(steering, 0)
 
@@ -206,34 +144,30 @@ def test_lost_turn_is_finished_only_for_a_limited_time():
 
 
 def test_turn_goes_on_when_the_borders_disappear_too():
-    """The blind time starts when the last line of any kind was seen."""
-    controller = Controller(0, 0)
-    settled_command(dots(60, 5), controller)
-    controller.decide(only_borders(lane=[(8, 4), (12, 7)]), LATER + 2, LATER + 2)
+    """A turn by the borders alone, without the dashed line ever being seen."""
+    controller = Controller()
+    drive(controller, SHARP_RIGHT, 0, 14)
     assert controller.state is DrivingState.ALIGN
-    controller.decide(NOTHING, LATER + 2.2, LATER + 2.2)
+    seen_at = 14 / config.FRAME_RATE
+    controller.decide(NOTHING, seen_at + 0.04, seen_at + 0.04)
     assert controller.state is DrivingState.FINISH_TURN
-    controller.decide(NOTHING, LATER + 2.8, LATER + 2.8)
+    after = seen_at + config.BLIND_TURN_TIME + 0.02
+    controller.decide(NOTHING, after, after)
     assert controller.state is DrivingState.STOPPED
 
 
-def test_turn_is_held_while_borders_are_seen_and_the_line_is_used_up():
+def test_turn_is_held_while_borders_are_seen_only_for_a_limited_time():
     """In a wide turn the dashes leave the picture, but the outer borders stay."""
-    controller = Controller(0, 0)
-    turn = dots(-60, 0)  # the line ends 9.9 cm away, so nothing of it is left to follow
-    settled_command(turn, controller)
-    seen_at = LATER + 0.04
-    held = controller.decide(turn, seen_at, seen_at).steering
-    assert held < 50 - config.IN_TURN_STEERING
+    controller = Controller()
+    drive(controller, RIGHT_BEND, 0, 2)
+    seen_at = 2 / config.FRAME_RATE
     borders = only_borders(lane=[(8, 4), (12, 7)])
-    for after in (0.04, 0.2, config.BLIND_TURN_TIME - 0.01):
-        command = controller.decide(borders, seen_at + after, seen_at + after)
+    for after in (0.04, 0.2, 0.4, 0.6, 0.8, config.FINISH_TURN_TIME - 0.01):
+        controller.decide(borders, seen_at + after, seen_at + after)
         assert controller.state is DrivingState.FINISH_TURN, after
-        assert command.steering == held
-    after = seen_at + config.BLIND_TURN_TIME + 0.02
-    command = controller.decide(borders, after, after)
+    after = seen_at + config.FINISH_TURN_TIME + 0.02
+    controller.decide(borders, after, after)
     assert controller.state is DrivingState.ALIGN
-    assert command.steering > held
 
 
 def test_part_of_the_remembered_line_behind_the_car_is_ignored():
@@ -247,7 +181,9 @@ def test_part_of_the_remembered_line_behind_the_car_is_ignored():
     commands = [controller.decide(NOTHING, moment, moment) for moment in (0.44, 0.52, 0.6, 0.68)]
     assert controller.state is DrivingState.FINISH_TURN
     assert before > 50
-    assert min(command.steering for command in commands) > 50
+    # Straight is right where the car is past the bend, but it never steers back left.
+    assert commands[0].steering > 50
+    assert min(command.steering for command in commands) >= 50
 
 
 def test_far_line_is_followed_when_nothing_else_is_seen():
@@ -263,11 +199,6 @@ def test_speeding_up_starts_again_after_a_stop():
     controller.decide(NOTHING, 1.0, 1.0)
     assert controller.state is DrivingState.STOPPED
     assert controller.decide(LONG_STRAIGHT, 1.04, 1.04).speed == 30
-
-
-def test_one_lane_point_without_a_blocking_border_gives_a_gentle_command():
-    command = settled_command(only_borders(lane=[(10, 1)]))
-    assert command.steering == pytest.approx(50 + config.CENTER_GAIN * 25 / 45, abs=0.01)
 
 
 def test_lost_straight_line_is_not_finished_like_a_turn():
@@ -324,8 +255,41 @@ def test_no_frame_for_a_long_time_counts_as_a_stopped_car():
 
 def test_turn_without_any_dashed_line_so_far_does_not_crash():
     controller = Controller()
-    blocked = only_borders(border_ahead=point(9, 0))
-    for frame_index, detection in enumerate([blocked, blocked, blocked, NOTHING, NOTHING]):
-        moment = frame_index / config.FRAME_RATE
-        controller.decide(detection, moment, moment)
+    wall = np.array([(16, right) for right in np.arange(-20, 20, 0.25)])
+    blocked = replace(only_borders(border_ahead=point(16, 0)), border_points=wall)
+    assert drive(controller, blocked, 0, 9).steering != 50
+    drive(controller, NOTHING, 10, 11)
     assert controller.state is DrivingState.FINISH_TURN
+
+
+# --- FR-015: the dashes end, but the borders are still visible ----------------
+
+def straight_lane_seen_from(car, dashes_end):
+    """A straight lane along the x axis of the board, with borders 6 cm to each side."""
+    ahead = car.position_x + np.arange(6, 40, 0.25)
+    borders = np.vstack([car.to_car(np.column_stack([ahead, np.full(len(ahead), side)]))
+                         for side in (-6.0, 6.0)])
+    centers = car.to_car([(car.position_x + step, 0.0) for step in range(8, 24, 2)])
+    lane = [LanePoint(center, None, None) for center in centers]
+    dashes = [Dash(*car.to_car([(start, 0.0), (start + 2, 0.0)]))
+              for start in range(0, dashes_end, 4)
+              if 6 < start - car.position_x < 25]
+    if not dashes:
+        return Detection([], np.empty((0, 2)), None, None, None, None, lane, None, borders)
+    line = np.array([end for dash in dashes for end in (dash.near, dash.far)])
+    return Detection(dashes, line, line[0], dashes[0].near, dashes[0].far, None, lane, None,
+                     borders)
+
+
+@pytest.mark.parametrize("dashes_end", [30, 40, 60])
+def test_car_stays_in_a_visible_lane_after_the_dashes_end(dashes_end):
+    """The remembered end of the dashed line must not hold the car back."""
+    controller, car = Controller(20, 20), CarState(0.0, 0.0, 0.0)
+    offsets = []
+    for frame in range(100):
+        moment = frame / config.FRAME_RATE
+        command = controller.decide(straight_lane_seen_from(car, dashes_end), moment, moment)
+        car = move_car(car, command, 1 / config.FRAME_RATE)
+        offsets.append(abs(car.position_y))
+    assert car.position_x > dashes_end + 10
+    assert max(offsets) < 2.0

@@ -15,11 +15,11 @@ after the car was measured. Driving forward and steering were tested on the real
 
 | Line | Item | Result | Note |
 |---|---|---|---|
-| 2 | Repository, problem and scope | Partly | README.md is written. No repository, by the user's decision. |
+| 2 | Repository, problem and scope | Pass | README.md, and the repository on GitHub |
 | 3 | SRS | Pass | Updated with the measurements of the car |
 | 4 | Review of related simulations | Pass | docs/simulation-review.md |
 | 5 | Simulation close to the real car | Partly | Built for boards #1, 2 and 4. The board without a number waits for its size. |
-| 6 | Control loop in the simulation | Open | In progress: the steering is being adjusted to the measured turning radii, see FR-008. |
+| 6 | Control loop in the simulation | Partly | The planner drives all three boards, see FR-008. |
 | 7 | Overlay with lane center, wheel and speed | Pass | On the simulator and on recorded videos |
 | 8 | Training mechanism and benchmark | Pass | docs/training-mechanism.md defines the mechanism. It is not built, by decision. |
 | 9 | Testing strategy | Open | Postponed by the user. Needed before the hand-in. |
@@ -38,15 +38,15 @@ after the car was measured. Driving forward and steering were tested on the real
 | FR-005 | Manual driving | Partly | Every key gives the right packet. The effect on the car is open. |
 | FR-006 | Screenshot | Pass | Saved in `output/` instead of `assets/`, by the user's decision |
 | FR-007 | Autonomous driving | Simulator | No manual command exists in this mode |
-| FR-008 | Staying on the track | Open | In progress: the steering is being adjusted to the measured radii of 16 and 11.5 cm. Fourth board open. |
+| FR-008 | Staying on the track | Partly | The planner drives 4.7 to 4.9 laps in 60 seconds with the measured radii, measured in the simulator. At the narrowest turn wheels cross the line for up to 1.1 seconds, and the car comes back by itself. Usually two wheels, once three on board 2. Fourth board open. |
 | FR-009 | Lines and board color | Partly | All simulator test frames with a whole dash in view. By eye 58 of 60 real frames of the white board. No real video of a pink board. |
 | FR-010 | Color rules | Pass | Documented in `src/config.py` |
 | FR-011 | Dash sizes | Pass | 1 cm, 7 cm and curved dash |
 | FR-012 | Steering scale | Pass | Always 0 to 100. Converted to the byte for each side, limited to 14 degrees left and 19.5 right. |
-| FR-013 | Steering from the slope | Pass | Equals the formula calculated by hand. An early left turn may ask for more. |
+| FR-013 | Steering from the planned path | Pass | The planner replaced the slope, approved by the lecturer. The dots are still found and shown. |
 | FR-014 | Left and right turns | Open | See FR-008 |
 | FR-015 | Recovery by the border lines | Simulator | Also a full lap without any dash |
-| FR-016 | Finishing a turn without the line | Simulator | Covered dashes, and 0.4 seconds without a picture |
+| FR-016 | Finishing a turn without the line | Simulator | 0.4 seconds without a picture. With covered dashes in the half turn the car stops. |
 | FR-017 | Laps in one minute | Simulator | On the real car the count is an estimate. The phone video decides. |
 | FR-018 | Changing speed | Partly | Slower before turns. Straights up to about 40 cm between two turns are driven at turn speed, so the speed does not drop there. |
 | FR-019 | Turn speed setting | Pass | `--turn-speed` |

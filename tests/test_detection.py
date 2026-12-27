@@ -399,3 +399,18 @@ def test_next_dash_is_found_in_real_video_frames(name, index, near_end, far_end)
         [detection.orange, detection.blue], config.FRAME_WIDTH, config.FRAME_HEIGHT)
     # 9 pixels, because video 7 was filmed with a smaller tilt than the measured one.
     assert np.abs(found - [near_end, far_end]).max() <= 9
+
+
+# --- Border points, for the local map -----------------------------------------
+
+def test_border_points_are_ground_points_of_the_border(detector):
+    detection = detector.detect(picture_of_lines(borders=[((36, 15), (36, 55))]))
+    forward, right = detection.border_points.T
+    assert len(forward) > 100
+    assert np.abs(forward - 16).max() <= BORDER_TOLERANCE  # the car is at 20
+    assert right.min() < -10 and right.max() > 10
+
+
+def test_picture_without_borders_has_no_border_points(detector):
+    detection = detector.detect(picture_of_lines())
+    assert detection.border_points.shape == (0, 2)

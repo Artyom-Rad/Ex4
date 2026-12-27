@@ -198,7 +198,9 @@ def run_autonomously(arguments: argparse.Namespace, run_name: str, source, frame
     """Drive until the time is over, the source ends or the user quits. Then save."""
     run_folder = create_run_folder(run_name)
     detector, overlay = LineDetector(), Overlay()
-    controller = Controller(arguments.turn_speed, arguments.straight_speed)
+    is_recorded = isinstance(source, RecordedVideo)
+    controller = Controller(arguments.turn_speed, arguments.straight_speed,
+                            config.RECORDED_VIDEO_MEMORY if is_recorded else config.MAP_MEMORY)
     recorder = VideoRecorder(run_folder / "original.mp4", frame_rate)
     pipeline = Pipeline(source, detector.detect, controller.decide, car, recorder.add)
     end_time = time.perf_counter() + arguments.seconds
@@ -275,13 +277,15 @@ def process_videos(arguments: argparse.Namespace) -> None:
 def process_video(source_path: Path, run_folder: Path) -> None:
     """Save the video with the lines and the commands that we would send.
 
-    The car in a recorded video does not follow these commands.
+    The car in a recorded video does not follow these commands, so every plan uses only
+    the lines in the newest frame.
     """
     video = open_video(source_path)
     writer = open_video_writer(run_folder / f"{source_path.stem}_overlay.mp4",
                                video.get(cv2.CAP_PROP_FPS), video_size(video))
     controller = Controller(min(config.TURN_SPEED, config.SPEED_LIMIT),
-                            min(config.STRAIGHT_SPEED, config.SPEED_LIMIT))
+                            min(config.STRAIGHT_SPEED, config.SPEED_LIMIT),
+                            config.RECORDED_VIDEO_MEMORY)
     detector, overlay = LineDetector(), Overlay()
     detections, rows = [], []
     try:

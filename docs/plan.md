@@ -56,7 +56,7 @@ The line numbers are those of `race assingment.txt`.
 | FR-010 | Color rules | 3 | detection.py, config.py |
 | FR-011 | Dash sizes | 3 | detection.py |
 | FR-012 | Steering scale | 4 (scale), 6 (byte) | controller.py, car_link.py |
-| FR-013 | Steering from the slope | 4 | controller.py |
+| FR-013 | Steering from the slope | 4 | planner.py |
 | FR-014 | Left and right turns | 4 | controller.py, config.py |
 | FR-015 | Recovery by the border lines | 4 | controller.py |
 | FR-016 | Finishing a turn without the line | 4 | controller.py |
@@ -116,7 +116,9 @@ The line numbers are those of `race assingment.txt`.
 | camera_model.py | Converts between pixels and points on the ground |
 | detection.py | Finds the dashes, the border lines and the dots |
 | overlay.py | Draws on the frame, decides nothing |
-| controller.py | Steering, speed and recovery |
+| controller.py | State, speed and recovery |
+| local_map.py | Remembers the lines around the car for a short time |
+| planner.py | Compares short drives and chooses the steering |
 | laps.py | Lap count, list of turns, track memory |
 | car_link.py | Conversion to bytes, packets, dry run |
 | pipeline.py | Starts, connects and stops the threads |
@@ -129,11 +131,11 @@ The line numbers are those of `race assingment.txt`.
 | shutdown.py | Turns Ctrl+C into a request to stop |
 | main.py | Command-line options |
 
-Steering: `steering = 50 + (0.3 * slope + 3 * offset) * 25 / 45`, limited to 0-100.
-A left turn that cannot wait asks for more (README, "How it steers"). The slope is the
-direction from the orange dot to the blue dot, positive to the right. The offset is the distance to the lane center (decision 3). Both factors were
-tuned in the simulator in step 4. The slope is measured on a top view of the ground, because perspective distorts
-slopes in the camera picture.
+Steering: for each frame, planner.py compares 243 short drives and uses the first choice
+of the best one (README, "How it steers"). It replaced the formula of step 4, which could not
+follow the narrow turns with the measured turning radii. The lecturer approved this
+change of FR-013. The orange and the blue dot are still shown. They are found on a top view of the ground,
+because perspective distorts slopes in the camera picture.
 
 ## 6. Threads
 

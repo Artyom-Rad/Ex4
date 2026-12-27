@@ -9,7 +9,7 @@ is not built. The present values were tuned by hand in the simulator.
 | Group | Settings | Judged on |
 |---|---|---|
 | Vision | `LINE_DARKNESS`, `BOARD_BRIGHTNESS`, `BLUE_INK`, `DASH_COST_MAX`, `CHAIN_ANGLE_MAX` | Simulator frames, real videos |
-| Steering | `SLOPE_GAIN`, `CENTER_GAIN`, `CENTER_DISTANCE`, `STEERING_SMOOTHING` | Simulator drives |
+| Steering | `PLAN_CLEARANCE`, `PLAN_OFFSET_WEIGHT`, `PLAN_PROGRESS_WEIGHT`, `PLAN_CHANGE_WEIGHT` | Simulator drives |
 | Speed | `TURN_SPEED`, `BRAKING_DISTANCE`, `TURN_ANGLE` | Simulator drives |
 
 Each setting has a lowest and a highest allowed value. Measurements of the car, camera

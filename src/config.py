@@ -75,6 +75,7 @@ SIMULATION_STEP = 0.01
 COMMAND_REPEAT_RATE = 20.0  # per second, as in beginner_car_control.py
 FRESHNESS_WINDOW = 0.25     # TEMPORARY, set after measuring the real link
 THREAD_STOP_TIMEOUT = 15.0  # longer than STOP_TIMEOUT and the video timeout
+DECISION_TIME = 0.01        # from starting a decision to sending it, see summary.txt
 WAIT_TIMEOUT = 0.1          # how often a waiting thread checks if it must stop
 
 # --- Line detection ----------------------------------------------------------
@@ -134,19 +135,38 @@ WALK_STEP = 1.5             # step along the lane when only borders are visible
 TYPICAL_LANE_WIDTH = 12.0   # TEMPORARY, used when only one border line is visible
 LOOK_AHEAD_LIMIT = 25.0     # up to here a dash may be used for steering
 
-# --- Steering ----------------------------------------------------------------
-# steering angle = SLOPE_GAIN * slope + CENTER_GAIN * offset, where the slope is the
-# direction from the orange to the blue dot in degrees, and the offset is the
-# distance of the lane center from the middle of the car, in cm.
-# Tuned in the simulator.
-SLOPE_GAIN = 0.3
-CENTER_GAIN = 3.0
-CENTER_DISTANCE = 10.0      # the offset is taken this far ahead of the rear axle
-STEERING_SMOOTHING = 0.06   # time constant in seconds, against short uneven dashes
-# The car turns widely to the left, so left turns start early: as soon as reaching a
-# point of the line ahead needs this part of the largest wheel angle to the left.
-EARLY_TURN_SHARE = 0.7
-EARLY_TURN_DISTANCE = 25.0  # points farther than this from the rear axle can wait
+# --- Local map ----------------------------------------------------------------
+MAP_MEMORY = 1.8            # how long a line is remembered after it was seen
+# The car in a recorded video does not follow our commands, so the estimated motion is wrong
+# there, and older lines would be put in the wrong place.
+RECORDED_VIDEO_MEMORY = 0.0
+MAP_POINT_STEP = 3          # every third border pixel is enough
+MAP_JOIN_DISTANCE = 2.5     # new points that end closer to the old line continue on it
+MAP_LINE_POINTS_MIN = 4     # a shorter line (one point for each cm) has no direction
+MAP_LINE_BEHIND = 25        # cm of the line that are kept behind the car
+MAP_BEND_LENGTH = 9         # the bend at the end of the line is measured over these cm
+MAP_BEND_RADIUS_MIN = 9.0   # the line is not continued with a tighter bend
+MAP_CONTINUATION = 14       # cm that are added to the end of the line
+
+# --- Planner ------------------------------------------------------------------
+# Tuned in the simulator on boards 1, 2 and 4.
+PLAN_PARTS = 5              # steering choices in one drive, so 3 ** 5 drives are compared
+PLAN_DISTANCE = 36.0        # length of a drive
+PLAN_TIME_MAX = 1.6
+PLAN_SPEED_MIN = 8.0        # keeps the drives of a very slow car short, cm per second
+PLAN_STEP = 0.04
+PLAN_VIEW_SIDE = 60         # the borders are looked up in this area to each side
+PLAN_PIXELS_PER_CM = 4
+PLAN_CLEARANCE = 2.5        # a wheel that is closer to a border than this costs
+PLAN_CROSSING_DISTANCE = 0.25  # a wheel that is closer than this is on the border
+PLAN_CROSSING_COST = 6.0    # for each cm with a wheel on a border
+PLAN_LINE_STEP = 3          # every third step is compared with the line
+PLAN_OFFSET_WEIGHT = 0.015  # for the distance from the line, squared
+PLAN_OFFSET_FREE = 4.5      # farther from the line than this costs much more,
+PLAN_FAR_OFF_FACTOR = 20.0  # by this factor, so that the car stays in its own lane
+PLAN_HEADING_WEIGHT = 1.5   # for ending in another direction than the line, radians squared
+PLAN_PROGRESS_WEIGHT = 0.06  # for each cm along the line
+PLAN_CHANGE_WEIGHT = 0.25   # for changing the steering, against shaking
 
 # --- Speed --------------------------------------------------------------------
 # The real car never gets more than SPEED_LIMIT. Raise it only after a clean lap.
@@ -169,10 +189,10 @@ LAP_DEGREES = 300.0         # a lap is 360, with room for errors of the estimate
 
 # --- Lost line ----------------------------------------------------------------
 # The times fit a turn speed of about 24 cm per second.
-IN_TURN_STEERING = 5.0      # farther than this from the center means turning (9 degrees)
-FINISH_TURN_TIME = 1.0      # longest time to follow the remembered line in a turn
-BLIND_TURN_TIME = 0.5       # longest time to hold the steering after the line was lost
-BLOCKED_SLOPE = 90.0        # slope to use when a border blocks the way, degrees
+TURNING_WINDOW = 0.25       # the car is turning if its direction changed in this time
+TURNING_DEGREES = 12.0      # by more than this. A full turn gives 20 to 30 degrees.
+FINISH_TURN_TIME = 1.0      # longest time to finish a turn without the dashed line
+BLIND_TURN_TIME = 0.5       # longest time to drive on without any line
 
 # --- Link to the real car -----------------------------------------------------
 # The values come from beginner_car_control.py. Driving forward and steering were tested

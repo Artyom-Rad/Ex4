@@ -100,7 +100,7 @@ The lap count in `summary.txt` is an estimate from the commands. The phone video
 | "Could not open the video stream" | WiFi network of the car? Address? Does VLC show the picture? |
 | The car does not drive, and `summary.txt` shows many frames without a command | `FRESHNESS_WINDOW` is too small, or the video is slow |
 | It reacts late, or cuts corners | Measure `VIDEO_DELAY` again. Lower the turn speed. |
-| It swings from side to side | Lower `CENTER_GAIN` from 3.0 to 2.0 |
+| It swings from side to side | Raise `PLAN_CHANGE_WEIGHT` from 0.25 to 0.5 |
 | It loses the line | Look at `overlay.mp4`. Change the light before the color rules. |
 
 After the races, give me the folders and the filled-in table for `docs/results.md`.

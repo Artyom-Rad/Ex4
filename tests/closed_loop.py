@@ -28,6 +28,7 @@ class Step:
     steering: float
     remembered_distance: object  # to the next remembered turn, or None
     left_lane_count: int
+    wheels_outside: int  # how many wheels are over a border line at the capture
 
 
 class ClosedLoop:
@@ -51,6 +52,8 @@ class ClosedLoop:
         self.now = captured_at
         self.simulator.advance_to(captured_at)
         self._follow_distance()
+        wheels_outside = sum(not self.track.contains(wheel[np.newaxis])
+                             for wheel in self.simulator.state.wheel_points())
 
         image = self._camera.render(self.simulator.state)
         if self._change_image is not None:
@@ -64,7 +67,7 @@ class ClosedLoop:
             captured_at, decided_at + config.COMMAND_DELAY, self.distance,
             self.controller.state, command.speed, command.steering,
             self.controller.lap_tracker.distance_to_remembered_turn(),
-            self.simulator.left_lane_count))
+            self.simulator.left_lane_count, wheels_outside))
         return self.steps[-1]
 
     def run_until(self, is_done, time_limit):
