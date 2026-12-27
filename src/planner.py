@@ -16,8 +16,9 @@ import cv2
 import numpy as np
 
 import config
-from car_model import CarState, real_speed
-from commands import largest_wheel_degrees, steering_from_degrees, tightest_radius
+from car_model import CarState, next_speed, real_speed
+from commands import (largest_wheel_degrees, speed_kept_in_turn, steering_from_degrees,
+                      tightest_radius)
 from local_map import LocalMap
 
 # Shares of the largest steering angle: -1 is full left and 1 is full right.
@@ -32,7 +33,7 @@ class Drives:
     forward: np.ndarray
     right: np.ndarray
     heading: np.ndarray
-    step_length: float  # the mean distance between two steps, in cm
+    step_length: np.ndarray  # the mean distance between two steps of each drive, in cm
 
 
 class Planner:
@@ -60,14 +61,16 @@ def _simulate_drives(speed: float, target_speed: float) -> Drives:
     duration = min(config.PLAN_TIME_MAX,
                    config.PLAN_DISTANCE / max(target_speed, config.PLAN_SPEED_MIN))
     count = int(duration / config.PLAN_STEP)
-    times = config.PLAN_STEP * np.arange(1, count + 1)
-    speeds = target_speed + (speed - target_speed) * np.exp(-times / config.SPEED_RESPONSE_TIME)
-    lengths = speeds * config.PLAN_STEP
-
     # Which of the 5 choices is used in each step.
     shares = CHOICES[:, np.arange(count) * config.PLAN_PARTS // count]
-    left = np.array([1 / tightest_radius(True, value) for value in speeds])
-    right = np.array([1 / tightest_radius(False, value) for value in speeds])
+    targets = target_speed * speed_kept_in_turn(shares)
+    speeds = np.empty(shares.shape)
+    for step in range(count):
+        speed = next_speed(speed, targets[:, step], config.PLAN_STEP)
+        speeds[:, step] = speed
+    lengths = speeds * config.PLAN_STEP
+
+    left, right = 1 / tightest_radius(True, speeds), 1 / tightest_radius(False, speeds)
     # 32-bit numbers are exact enough here, and the plan has to be ready quickly.
     turns = (np.where(shares < 0, shares * left, shares * right) * lengths).astype(np.float32)
     lengths = lengths.astype(np.float32)
@@ -75,7 +78,7 @@ def _simulate_drives(speed: float, target_speed: float) -> Drives:
     middle_heading = heading - turns / 2
     return Drives(np.cumsum(np.cos(middle_heading) * lengths, axis=1),
                   np.cumsum(np.sin(middle_heading) * lengths, axis=1),
-                  heading, float(lengths.mean()))
+                  heading, lengths.mean(axis=1))
 
 
 def _border_cost(drives: Drives, borders: np.ndarray) -> np.ndarray:

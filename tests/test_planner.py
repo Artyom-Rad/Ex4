@@ -88,7 +88,8 @@ def test_steering_stays_in_range_and_inside_the_wheel_angle(local_map, car):
 
 
 def test_standing_car_already_plans_for_the_new_speed():
-    assert steer(map_with(line=bend(1)), STANDING) > config.STEERING_CENTER
+    """In a tighter bend, because a car that speeds up slowly can turn a little later."""
+    assert steer(map_with(line=bend(1, radius=8.0)), STANDING) > config.STEERING_CENTER
 
 
 def test_standing_car_that_stays_standing_goes_straight():

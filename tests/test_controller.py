@@ -43,6 +43,11 @@ def first_command(detection, controller=None):
     return controller.decide(detection, 0.0, 0.0)
 
 
+def moving_command(detection, controller=None):
+    """The command after half a second. A car that just started has time to turn later."""
+    return drive(controller or Controller(), detection, 0, round(0.5 * config.FRAME_RATE))
+
+
 def drive(controller, detection, first_frame, last_frame):
     """Show the same picture in several frames in a row, and give the last command."""
     for frame in range(first_frame, last_frame + 1):
@@ -67,11 +72,7 @@ def test_steering_stays_inside_the_scale(detection):
 @pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
 def test_positive_steering_is_to_the_right(side):
     detection = only_borders(lane=[(8, 3 * side), (12, 3 * side), (16, 3 * side)])
-    assert (first_command(detection).steering - 50) * side > 0
-
-
-def test_steering_goes_toward_the_dashed_line_when_no_border_is_seen():
-    assert first_command(dashed_line([(10, 3), (16, 3)])).steering > 50
+    assert (moving_command(detection).steering - 50) * side > 0
 
 
 def test_invalid_input_is_rejected():
@@ -103,8 +104,8 @@ def test_far_dashed_line_is_not_followed_yet():
 
 def test_borders_alone_lead_to_align_at_turn_speed():
     controller = Controller(30, 80)
-    detection = only_borders(lane=[(8, 2), (12, 2), (16, 2)])
-    command = first_command(detection, controller)
+    detection = only_borders(lane=[(8, 3), (12, 3), (16, 3)])
+    command = moving_command(detection, controller)
     assert controller.state is DrivingState.ALIGN
     assert command.steering > 50
     assert command.speed == 30
@@ -172,17 +173,15 @@ def test_turn_is_held_while_borders_are_seen_only_for_a_limited_time():
 
 def test_part_of_the_remembered_line_behind_the_car_is_ignored():
     """The line bends right. After driving on, its passed part would point left."""
-    controller = Controller(100, 100)
+    controller = Controller(20, 20)
     angles = np.radians(np.arange(0, 100, 10))
     middles = np.column_stack([5 + 15 * np.sin(angles), 15 - 15 * np.cos(angles)])
-    for frame in range(10):
+    for frame in range(11):
         controller.decide(dashed_line(middles), 0.04 * frame, 0.04 * frame)
-    before = controller.decide(dashed_line(middles), 0.4, 0.4).steering
     commands = [controller.decide(NOTHING, moment, moment) for moment in (0.44, 0.52, 0.6, 0.68)]
     assert controller.state is DrivingState.FINISH_TURN
-    assert before > 50
-    # Straight is right where the car is past the bend, but it never steers back left.
-    assert commands[0].steering > 50
+    # The car may wait before it turns right, but it never steers left.
+    assert max(command.steering for command in commands) > 50
     assert min(command.steering for command in commands) >= 50
 
 
@@ -279,6 +278,23 @@ def straight_lane_seen_from(car, dashes_end):
     line = np.array([end for dash in dashes for end in (dash.near, dash.far)])
     return Detection(dashes, line, line[0], dashes[0].near, dashes[0].far, None, lane, None,
                      borders)
+
+
+@pytest.mark.parametrize("sees_borders", [True, False])
+@pytest.mark.parametrize("start", [3.0, -3.0])
+def test_car_beside_the_dashed_line_drives_back_to_it(start, sees_borders):
+    """It may swing a little to the other side, but it stays closer than it began."""
+    controller, car = Controller(20, 20), CarState(0.0, start, 0.0)
+    offsets = []
+    for frame in range(4 * round(config.FRAME_RATE)):
+        moment = frame / config.FRAME_RATE
+        detection = straight_lane_seen_from(car, dashes_end=400)
+        if not sees_borders:
+            detection = replace(detection, lane=[], border_points=np.empty((0, 2)))
+        car = move_car(car, controller.decide(detection, moment, moment), 1 / config.FRAME_RATE)
+        offsets.append(abs(car.position_y))
+    assert min(offsets) < 0.5
+    assert max(offsets[round(config.FRAME_RATE):]) < abs(start)
 
 
 @pytest.mark.parametrize("dashes_end", [30, 40, 60])

@@ -81,10 +81,7 @@ depends on them says nothing certain about the real car.
 | Value | Placeholder | Status |
 |---|---|---|
 | Distance from rear axle to lens | 3 cm | Assumed |
-| Time for the car to change speed | 0.15 s | Assumed |
-| Video delay | 0.1 s | Assumed |
-| Command delay | 0.05 s | Assumed |
-| Freshness window | 0.25 s | Assumed, to be set from the measured latency |
+| Delay of the computer screen in latency-test | 0.03 s | Assumed. It moves time between the video delay and the command delay, and their sum stays the same. |
 | Noise in the simulated picture | 3 gray levels | Chosen by eye |
 | Lane width when only one border is visible | 12 cm | Assumed |
 | Lane widths of boards #1 and 4 | Taken from the pictures | Not measured, about 10 to 14 cm |
@@ -124,7 +121,7 @@ The car plans a short way ahead for every frame:
 
 1. **Remember.** The dashes and border lines of the last 1.8 seconds are kept, because in
    a narrow turn the lines beside the car are already outside the picture.
-2. **Try.** A drive of about 36 cm has 5 parts, and each part is full left, straight or
+2. **Try.** A drive of about 44 cm has 5 parts, and each part is full left, straight or
    full right. That gives 3⁵ = 243 drives. The car model tells where each one leads.
 3. **Score.** A drive costs more if a wheel comes closer than 2.5 cm to a border, if it is
    far from the dashed line, if it ends in another direction than the line, and if the
@@ -152,6 +149,7 @@ number of laps is printed next to it. On the real car, check the laps on the vid
 Read [docs/race-day.md](docs/race-day.md) first.
 
 ```powershell
+python src/main.py latency-test      # how late the video is, motor off, needs the car
 python src/main.py steering-test     # how far the wheels turn, motor off, dry run
 python src/main.py manual            # keyboard, dry run
 python src/main.py drive             # by itself, dry run

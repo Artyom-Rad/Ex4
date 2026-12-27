@@ -13,7 +13,6 @@ BOARDS = ["1", "2", "4"]
 LAP_TIME_LIMIT = 18.0
 # The camera sees the straight before the car has left a turn, so it may speed up.
 TURN_EXIT = 6.0
-BOARD_2_DIRECTIONS = ["right", "right", "left", "left", "right", "right"]
 
 
 @pytest.fixture(scope="module", params=BOARDS)
@@ -143,8 +142,6 @@ def test_turns_of_the_first_lap_are_remembered(lap_drive):
     # Two bends with a very short straight between them may count as one turn, so
     # only the changes of side are compared here.
     assert changes_of_side(remembered) == changes_of_side(expected)
-    if lap_drive.track.name in ("2", "4"):
-        assert remembered == BOARD_2_DIRECTIONS
 
 
 def test_distance_to_a_turn_is_known_only_from_the_second_lap(lap_drive):

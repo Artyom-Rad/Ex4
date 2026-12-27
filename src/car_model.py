@@ -14,7 +14,7 @@ import numpy as np
 
 import config
 from commands import (STOP, Command, degrees_from_steering, largest_wheel_degrees,
-                      tightest_radius)
+                      speed_kept_in_turn, tightest_radius)
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,12 @@ def real_speed(speed_command: float) -> float:
     return float(np.interp(speed_command, *zip(*config.REAL_SPEEDS)))
 
 
+def next_speed(speed, target_speed, duration: float):
+    """The speed after a short time. The car brakes faster than it speeds up."""
+    response_time = np.where(target_speed > speed, config.SPEED_UP_TIME, config.SLOW_DOWN_TIME)
+    return target_speed + (speed - target_speed) * np.exp(-duration / response_time)
+
+
 def turn_per_cm(steering: float, speed: float) -> float:
     """Change of heading in radians for each cm, positive to the right."""
     angle = wheel_angle(steering)
@@ -77,9 +83,10 @@ def turn_per_cm(steering: float, speed: float) -> float:
 
 def move_car(state: CarState, command: Command, duration: float) -> CarState:
     """State of the car after driving with one command for a short time."""
-    target_speed = real_speed(command.speed)
-    response = 1.0 - math.exp(-duration / config.SPEED_RESPONSE_TIME)
-    speed = state.speed + (target_speed - state.speed) * response
+    angle = wheel_angle(command.steering)
+    share = angle / math.radians(largest_wheel_degrees(angle < 0))
+    target_speed = real_speed(command.speed) * float(speed_kept_in_turn(share))
+    speed = float(next_speed(state.speed, target_speed, duration))
     turn = turn_per_cm(command.steering, speed) * speed * duration
     middle_heading = state.heading + turn / 2
     return CarState(

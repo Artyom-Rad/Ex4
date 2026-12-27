@@ -46,8 +46,18 @@ def tightest_radius(is_left: bool, real_speed: float = 0.0) -> float:
     """
     measured = config.TURNING_RADII_LEFT if is_left else config.TURNING_RADII_RIGHT
     speeds, radii = zip(*measured)
-    radius = float(np.interp(real_speed, speeds, radii))
-    return math.sqrt(radius ** 2 - (config.WHEELBASE / 2) ** 2)
+    radius = np.interp(real_speed, speeds, radii)
+    return np.sqrt(radius ** 2 - (config.WHEELBASE / 2) ** 2)
+
+
+def speed_kept_in_turn(share):
+    """The part of the straight speed that is left with a share of the full steering.
+
+    The share goes from -1, full left, to 1, full right. It can also be an array.
+    """
+    full_turn = np.where(np.asarray(share) < 0, config.FULL_TURN_SPEED_LEFT,
+                         config.FULL_TURN_SPEED_RIGHT)
+    return 1.0 - np.abs(share) * (1.0 - full_turn)
 
 
 def largest_wheel_degrees(is_left: bool) -> float:

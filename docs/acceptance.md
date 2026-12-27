@@ -2,7 +2,7 @@
 
 Result for every assignment item and every requirement, as of step 6. Updated
 after the car was measured. Driving forward and steering were tested on the real car, but
-**it has not driven by itself yet.** "Simulator" results still depend on assumed delays.
+**it has not driven by itself yet.** The simulator uses the measured delays and speeds.
 
 | Result | Meaning |
 |---|---|
@@ -38,15 +38,15 @@ after the car was measured. Driving forward and steering were tested on the real
 | FR-005 | Manual driving | Partly | Every key gives the right packet. The effect on the car is open. |
 | FR-006 | Screenshot | Pass | Saved in `output/` instead of `assets/`, by the user's decision |
 | FR-007 | Autonomous driving | Simulator | No manual command exists in this mode |
-| FR-008 | Staying on the track | Partly | The planner drives 4.7 to 4.9 laps in 60 seconds with the measured radii, measured in the simulator. At the narrowest turn wheels cross the line for up to 1.1 seconds, and the car comes back by itself. Usually two wheels, once three on board 2. Fourth board open. |
+| FR-008 | Staying on the track | Simulator | With the measured speeds and delays the car drives 4.8 to 5 laps in 60 seconds at speed 20. In the narrowest turn up to two wheels cross the line for up to one second, and the car comes back by itself. Fourth board open. |
 | FR-009 | Lines and board color | Partly | All simulator test frames with a whole dash in view. By eye 58 of 60 real frames of the white board. No real video of a pink board. |
 | FR-010 | Color rules | Pass | Documented in `src/config.py` |
 | FR-011 | Dash sizes | Pass | 1 cm, 7 cm and curved dash |
 | FR-012 | Steering scale | Pass | Always 0 to 100. Converted to the byte for each side, limited to 14 degrees left and 19.5 right. |
 | FR-013 | Steering from the planned path | Pass | The planner replaced the slope, approved by the lecturer. The dots are still found and shown. |
-| FR-014 | Left and right turns | Open | See FR-008 |
-| FR-015 | Recovery by the border lines | Simulator | Also a full lap without any dash |
-| FR-016 | Finishing a turn without the line | Simulator | 0.4 seconds without a picture. With covered dashes in the half turn the car stops. |
+| FR-014 | Left and right turns | Simulator | See FR-008 |
+| FR-015 | Recovery by the border lines | Simulator | On a straight without dashes. A whole board without any dash is not driven to the end. |
+| FR-016 | Finishing a turn without the line | Simulator | Covered dashes in the half turn, and 0.4 seconds without a picture |
 | FR-017 | Laps in one minute | Simulator | On the real car the count is an estimate. The phone video decides. |
 | FR-018 | Changing speed | Partly | Slower before turns. Straights up to about 40 cm between two turns are driven at turn speed, so the speed does not drop there. |
 | FR-019 | Turn speed setting | Pass | `--turn-speed` |
@@ -59,14 +59,14 @@ after the car was measured. Driving forward and steering were tested on the real
 | FR-026 | Steering value on screen | Pass | The last command that was sent |
 | FR-027 | Newest frame only | Pass | |
 | FR-028 | Waiting for a new frame | Pass | |
-| FR-029 | No control from old frames | Pass | Window 0.25 seconds, to be set again with the real delay |
+| FR-029 | No control from old frames | Pass | Window 0.3 seconds, from the measured delay |
 | FR-030 | Separate stages | Pass | Three threads, and one for recording |
 | FR-031 | Time stamps | Partly | The car sends no time of capture, so it is estimated with `VIDEO_DELAY` |
 | FR-032 | Latency report | Pass | `summary.txt`, equal to a recalculation from `timing.csv` |
 | FR-033 | Line visibility | Pass | As FR-032 |
 | FR-034 | Turns file | Pass | One row for each turn |
 | FR-035 | Run recording | Pass | Equal number of frames. Frames wider than 1280 are shrunk. |
-| FR-036 | Simulated car and track | Partly | Sizes as in the document. Speed, radii and camera are measured. The delays are guesses. No sliding or flipping. |
+| FR-036 | Simulated car and track | Partly | Sizes as in the document. Speed, radii, camera, delays and acceleration are measured. No sliding or flipping. |
 | FR-037 | Tracks from the pictures | Partly | Three of four boards. Board 2 has the written lane widths. The road signs are not drawn. |
 | FR-038 | Lane center and speed on the video | Pass | |
 | FR-039 | Frame file | Pass | One row for each frame of the original video |

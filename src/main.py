@@ -17,6 +17,7 @@ from benchmark import run_benchmark
 from car_link import CarLink, DryRunLink, UdpLink
 from controller import Controller
 from detection import LineDetector
+from latency_test import INSTRUCTIONS, Screen, describe, measure_latency
 from manual import drive_manually
 from overlay import Overlay
 from pipeline import Pipeline
@@ -66,6 +67,13 @@ def parse_arguments() -> argparse.Namespace:
     steering_mode.add_argument("--send", action="store_true",
                                help="really send the packets to the car")
     steering_mode.set_defaults(run=run_steering_test)
+
+    latency_mode = modes.add_parser(
+        "latency-test", help="measure how late the video of the car is, with the motor off "
+                             "(the wheels turn only if --send is given)")
+    latency_mode.add_argument("--send", action="store_true",
+                              help="really send the packets to the car")
+    latency_mode.set_defaults(run=run_latency_test, video=None)
 
     video_mode = modes.add_parser(
         "video", help="find the lines in video files and save the overlay and the commands")
@@ -182,6 +190,20 @@ def run_steering_test(arguments: argparse.Namespace) -> None:
         print("Stopped by the user")
     finally:
         link.close()
+
+
+def run_latency_test(arguments: argparse.Namespace) -> None:
+    print(INSTRUCTIONS)
+    source, link = open_source_and_link(arguments)
+    screen = Screen()
+    try:
+        with stop_request() as stop_requested:
+            delays = measure_latency(source, link, screen, stop_requested)
+    finally:
+        screen.close()
+        link.close()
+        source.close()
+    print(describe(delays, config.FLASH_COUNT))
 
 
 def open_source_and_link(arguments: argparse.Namespace) -> tuple:

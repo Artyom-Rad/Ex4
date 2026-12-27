@@ -25,6 +25,7 @@ from track import available_tracks, load_track
 from video_tools import count_frames, video_frames, write_video
 
 VIDEO_FRAMES = 10
+VIDEO_FRAME_RATE = 25.0  # of write_video in video_tools.py
 RUN_FILES = ["frames.csv", "original.mp4", "overlay.mp4", "summary.txt", "timing.csv",
              "turns.csv"]
 
@@ -342,7 +343,7 @@ def test_video_mode_saves_an_overlay_of_every_frame(monkeypatch, tmp_path, capsy
     assert list(rows[0]) == list(reports.FRAME_HEADER)
     assert [int(row["frame"]) for row in rows] == list(range(1, VIDEO_FRAMES + 1))
     times = [float(row["time"]) for row in rows]
-    assert times == pytest.approx([number / config.FRAME_RATE for number in range(VIDEO_FRAMES)],
+    assert times == pytest.approx([number / VIDEO_FRAME_RATE for number in range(VIDEO_FRAMES)],
                                   abs=0.002)
 
 

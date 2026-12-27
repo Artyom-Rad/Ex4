@@ -40,13 +40,15 @@ already measured. The others are guesses.
 |---|---|
 | `STEERING_BYTE_LEFT`, `STEERING_BYTE_RIGHT` | Hold the car up, so that you see the front wheels. Try `python src/main.py steering-test` first, and then `python src/main.py steering-test --send`. The motor stays off. |
 | `TURNING_RADII_LEFT`, `TURNING_RADII_RIGHT` | Needed again if the steering bytes change. In manual mode, press A or D until the steering no longer changes, drive a full circle at speed 20, and film it from above. Half the diameter of the path of the middle of the car. |
-| `VIDEO_DELAY` | Point the car camera at a running stopwatch. Take a photo that shows the stopwatch and the computer screen. The difference between the two times is the delay. |
+| `VIDEO_DELAY` | `python src/main.py latency-test`. Hold the car with its camera about 10 cm from the middle of the screen. The screen changes between black and white 30 times, and the result is printed. |
+| `COMMAND_DELAY` | `python src/main.py latency-test --send`. The motor stays off. Film the screen and the front wheels together with a phone, in slow motion if possible. It is the time from the change of the screen to the turn of the wheels, plus `SCREEN_DELAY`. |
 | `FRESHNESS_WINDOW` | Not measured but chosen: `VIDEO_DELAY` plus the p99 of vision and of command in `summary.txt`, plus about 0.05. If it is too small, the car never drives. |
 | `CAMERA_FORWARD` | Ruler: from the rear axle to the lens |
 | Check of the camera | Lay a strip of paper of 44 cm across the car's way, 25 cm in front of the rear axle, with its middle in front of the car. Run `python src/main.py drive`. The pink line has to cover the strip. |
 | White board without a number | Length and width. Send them to me, because this board is not built yet. |
 
-`COMMAND_DELAY`, `SPEED_RESPONSE_TIME` and `TYPICAL_LANE_WIDTH` can stay as they are.
+`TYPICAL_LANE_WIDTH` can stay as it is. For `SPEED_UP_TIME` and `SLOW_DOWN_TIME`, film a start
+and a stop from above, next to a ruler.
 
 - [ ] Run `python -m pytest -q` and `python src/main.py benchmark`. If board 2 or 4 shows
       a lane exit, lower `TURN_SPEED` in `src/config.py`.
@@ -58,8 +60,8 @@ already measured. The others are guesses.
       The yellow line follows the dashes. Steering is below 50 in left turns and above 50
       in right turns.
 - [ ] First real drive: `python src/main.py drive --send --seconds 20`
-      It drives at speed 20. **Not yet:** wait until the steering is adjusted to the
-      measured turning radii, see docs/measured-car.md.
+      It drives at speed 20. Begin on board #1, which leaves the most room for errors in the
+      simulator. Keep a finger on the keyboard: any key stops the car.
 - [ ] After a clean lap, raise `SPEED_LIMIT` in `src/config.py` by 5, and then the straight
       speed. Raise the turn speed last. Go one step back when the car touches a line.
 - [ ] Best turn / straight speed: #1 ____ / ____  2 ____ / ____  4 ____ / ____

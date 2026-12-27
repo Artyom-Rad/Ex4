@@ -102,9 +102,15 @@ def test_advancing_to_the_same_or_an_earlier_time_changes_nothing():
 
 # --- FR-036: the measurements of the real car ----------------------------------
 
-@pytest.mark.parametrize("command, measured", [(20, 23.5), (60, 73), (100, 95)])
+@pytest.mark.parametrize("command, measured", [(20, 30), (60, 73), (100, 95)])
 def test_real_speed_equals_the_measurements(command, measured):
     assert real_speed(command) == pytest.approx(measured)
+
+
+@pytest.mark.parametrize("steering, measured", [(0, 26), (50, 30), (100, 21)])
+def test_speed_in_a_full_turn_equals_the_measurements(steering, measured):
+    state = drive(CarState(0, 0, 0), Command(steering, 20), 4.0)
+    assert state.speed == pytest.approx(measured, abs=0.01)
 
 
 @pytest.mark.parametrize("steering, speed, measured", [

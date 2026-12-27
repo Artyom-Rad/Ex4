@@ -127,6 +127,7 @@ The line numbers are those of `race assingment.txt`.
 | video_files.py | Opens, checks and writes video files |
 | benchmark.py | Repeatable measurements |
 | sources.py | The camera stream of the car, and recorded videos |
+| latency_test.py | Measures the delay of the video and of the commands |
 | manual.py | Keyboard driving and screenshot |
 | shutdown.py | Turns Ctrl+C into a request to stop |
 | main.py | Command-line options |

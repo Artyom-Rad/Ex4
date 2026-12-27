@@ -64,18 +64,20 @@ def test_straight_stays_straight():
     assert end.position_y == pytest.approx(7.0 + CRUISE_SPEED * math.sin(0.3))
 
 
-@pytest.mark.parametrize("steering, radius, side", [
-    (75, tightest_radius(False, CRUISE_SPEED), 1),
-    (25, tightest_radius(True, CRUISE_SPEED), -1),
+@pytest.mark.parametrize("steering, kept, side", [
+    (75, config.FULL_TURN_SPEED_RIGHT, 1),
+    (25, config.FULL_TURN_SPEED_LEFT, -1),
 ])
-def test_turn_follows_the_turning_radius(steering, radius, side):
-    state = CarState(0.0, 0.0, 0.0, CRUISE_SPEED)
+def test_turn_follows_the_turning_radius(steering, kept, side):
+    speed = CRUISE_SPEED * kept  # full steering slows the car down
+    radius = tightest_radius(side < 0, speed)
+    state = CarState(0.0, 0.0, 0.0, speed)
     for step_number in range(100):
         state = move_car(state, Command(steering, CRUISE), config.SIMULATION_STEP)
         # With y down, the center of a right turn is below a car that drives along x.
         from_center = math.hypot(state.position_x, state.position_y - side * radius)
         assert from_center == pytest.approx(radius, abs=0.01)
-    assert state.heading == pytest.approx(side * CRUISE_SPEED * 1.0 / radius)
+    assert state.heading == pytest.approx(side * speed * 1.0 / radius)
 
 
 def test_wheel_angle_is_limited_on_each_side():
@@ -88,9 +90,11 @@ def test_wheel_angle_is_limited_on_each_side():
 
 
 def test_speed_approaches_the_target_gradually():
-    state = move_car(CarState(0, 0, 0), Command(50, 100), config.SPEED_RESPONSE_TIME)
+    state = move_car(CarState(0, 0, 0), Command(50, 100), config.SPEED_UP_TIME)
     assert state.speed == pytest.approx(95 * (1 - math.exp(-1)))
-    assert drive(state, Command(50, 100), 2.0).speed == pytest.approx(95, abs=0.01)
+    braked = move_car(CarState(0, 0, 0, 95), Command(50, 0), config.SLOW_DOWN_TIME)
+    assert braked.speed == pytest.approx(95 * math.exp(-1))
+    assert drive(state, Command(50, 100), 4.0).speed == pytest.approx(95, abs=0.01)
 
 
 def test_new_car_does_not_move_without_a_command(track, fake_clock):

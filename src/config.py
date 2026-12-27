@@ -20,10 +20,10 @@ FRONT_TRACK_WIDTH = 3.0
 REAR_TRACK_WIDTH = 3.2
 
 # Measured: (speed command, real speed in cm per second). The real speed does not grow
-# evenly with the command. 20 is the mean of a left turn (26) and a right turn (21) with the
-# steering bytes below. 60 is the mean of two turns with the old steering bytes. The last
-# three were timed over 1 m on a straight. Between 0 and 20 nothing was measured.
-REAL_SPEEDS = ((0.0, 0.0), (20.0, 23.5), (60.0, 73.0), (95.3, 90.0), (98.4, 94.0), (100.0, 95.0))
+# evenly with the command. These are speeds on a straight. 20 was filmed next to a ruler, and
+# the last three were timed over 1 m. 60 is only the mean of two turns with the old steering
+# bytes, so on a straight it is faster. Between 0 and 20 nothing was measured.
+REAL_SPEEDS = ((0.0, 0.0), (20.0, 30.0), (60.0, 73.0), (95.3, 90.0), (98.4, 94.0), (100.0, 95.0))
 # Measured with full steering: (real speed, radius to the middle of the car). Exact to
 # about 0.5 cm at speed 20 and 1 cm at speed 60.
 # Turns get wider at higher speed. To the right at 70 cm per second the radius grew from
@@ -31,9 +31,16 @@ REAL_SPEEDS = ((0.0, 0.0), (20.0, 23.5), (60.0, 73.0), (95.3, 90.0), (98.4, 94.0
 # TEMPORARY: the second value of each side was measured with the old bytes 0x40 and 0xC0.
 TURNING_RADII_LEFT = ((26.0, 16.0), (76.0, 22.5))
 TURNING_RADII_RIGHT = ((21.0, 11.5), (70.0, 17.0))
-SPEED_RESPONSE_TIME = 0.15  # TEMPORARY, time to close 63% of a speed difference
-COMMAND_DELAY = 0.05        # TEMPORARY, from sending a command to its effect
-VIDEO_DELAY = 0.1           # TEMPORARY, from taking a frame to receiving it
+# Measured at speed command 20: full steering slows the car from 30 to 26 cm per second in a
+# left turn, and to 21 in a right turn.
+FULL_TURN_SPEED_LEFT = 26.0 / 30.0
+FULL_TURN_SPEED_RIGHT = 21.0 / 30.0
+# Time to close 63% of a speed difference. Filmed from above, twice each start, one stop.
+SPEED_UP_TIME = 0.33
+SLOW_DOWN_TIME = 0.07
+# Measured with latency-test. The sum is exact to about 0.01, see SCREEN_DELAY for the parts.
+COMMAND_DELAY = 0.035       # from sending a command until the wheels have turned half way
+VIDEO_DELAY = 0.125         # from taking a frame to receiving it, 0.11 to 0.16
 
 # --- Commands ----------------------------------------------------------------
 STEERING_CENTER = 50.0
@@ -54,7 +61,7 @@ CAMERA_PIXELS_PER_DEGREE = 5.0
 CAMERA_FORWARD = 3.0          # TEMPORARY, from the rear axle to the lens
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 360
-FRAME_RATE = 25.0           # close to the average rate of videos 7, 8 and 12
+FRAME_RATE = 30.0           # as reported by the camera of the car
 
 # --- Simulated picture -------------------------------------------------------
 # Colors and noise were chosen by eye from the pictures and videos.
@@ -73,7 +80,7 @@ SIMULATION_STEP = 0.01
 
 # --- Timing ------------------------------------------------------------------
 COMMAND_REPEAT_RATE = 20.0  # per second, as in beginner_car_control.py
-FRESHNESS_WINDOW = 0.25     # TEMPORARY, set after measuring the real link
+FRESHNESS_WINDOW = 0.3      # VIDEO_DELAY, the p99 of vision and command, and 0.05 more
 THREAD_STOP_TIMEOUT = 15.0  # longer than STOP_TIMEOUT and the video timeout
 DECISION_TIME = 0.01        # from starting a decision to sending it, see summary.txt
 WAIT_TIMEOUT = 0.1          # how often a waiting thread checks if it must stop
@@ -151,7 +158,7 @@ MAP_CONTINUATION = 14       # cm that are added to the end of the line
 # --- Planner ------------------------------------------------------------------
 # Tuned in the simulator on boards 1, 2 and 4.
 PLAN_PARTS = 5              # steering choices in one drive, so 3 ** 5 drives are compared
-PLAN_DISTANCE = 36.0        # length of a drive
+PLAN_DISTANCE = 44.0        # length of a drive. With the measured speeds 36 was too short.
 PLAN_TIME_MAX = 1.6
 PLAN_SPEED_MIN = 8.0        # keeps the drives of a very slow car short, cm per second
 PLAN_STEP = 0.04
@@ -221,6 +228,14 @@ STOP_TIMEOUT = 10.0         # how long to try to stop the car without a network
 MANUAL_STEERING_STEP = 4
 MANUAL_THROTTLE_STEP = 2    # change of the forward byte for each + or - key
 RECORDING_WIDTH_MAX = 1280  # larger frames are shrunk, because writing them is slow
+
+# --- Latency test ---------------------------------------------------------------
+FLASH_COUNT = 30            # how often the screen changes between black and white
+FLASH_PAUSE = 0.8           # shortest time between two changes, longer than any delay
+FLASH_CONTRAST_MIN = 25.0   # gray levels. A smaller change is not the screen.
+# TEMPORARY, from the program to the light of the screen. An error here makes VIDEO_DELAY
+# too small and COMMAND_DELAY too large by the same time, so their sum stays correct.
+SCREEN_DELAY = 0.03
 
 # --- Benchmark ----------------------------------------------------------------
 RACE_SECONDS = 60.0
