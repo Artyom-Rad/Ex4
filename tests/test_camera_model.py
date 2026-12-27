@@ -1,0 +1,67 @@
+import numpy as np
+import pytest
+
+import config
+from camera_model import CameraModel
+
+WIDTH, HEIGHT = 160, 90
+
+
+@pytest.mark.parametrize("camera_model", [
+    CameraModel(),
+    CameraModel(height=5.0, pitch=-10.0, field_of_view=90.0, forward=0.0),
+    CameraModel(pitch=8.0),
+])
+def test_pixels_of_seen_ground_are_the_same_pixels(camera_model):
+    forward, right, no_ground = camera_model.ground_seen_by_pixels(WIDTH, HEIGHT, 200.0)
+    rows, columns = np.nonzero(~no_ground)
+    points = np.column_stack([forward[rows, columns], right[rows, columns]])
+    pixels = camera_model.pixels_of_ground(points, WIDTH, HEIGHT)
+    assert len(points) > WIDTH * HEIGHT / 5
+    assert pixels == pytest.approx(np.column_stack([columns, rows]), abs=1e-6)
+
+
+def test_ground_of_projected_points_is_the_same_ground():
+    """The other direction, at the pixels nearest to the projected points."""
+    camera_model = CameraModel()
+    width, height = 1280, 720
+    points = np.array([(9.0, 0.0), (10.0, -5.0), (15.0, 8.0), (20.0, 2.0)])
+    pixels = np.round(camera_model.pixels_of_ground(points, width, height)).astype(int)
+    forward, right, no_ground = camera_model.ground_seen_by_pixels(width, height, 200.0)
+    columns, rows = pixels.T
+    assert not no_ground[rows, columns].any()
+    seen = np.column_stack([forward[rows, columns], right[rows, columns]])
+    assert seen == pytest.approx(points, abs=0.15)
+
+
+def test_one_point_gives_one_pixel():
+    pixels = CameraModel().pixels_of_ground((10.0, 0.0), 640, 360)
+    assert pixels.shape == (1, 2)
+    assert pixels[0, 0] == pytest.approx((640 - 1) / 2)
+
+
+def test_right_of_the_car_is_right_in_the_picture():
+    left_pixel, right_pixel = CameraModel().pixels_of_ground([(12.0, -4.0), (12.0, 4.0)], 640, 360)
+    assert left_pixel[0] < right_pixel[0]
+
+
+def test_points_beyond_the_view_distance_are_not_ground():
+    forward, right, no_ground = CameraModel().ground_seen_by_pixels(WIDTH, HEIGHT, 30.0)
+    assert (forward[~no_ground] - config.CAMERA_FORWARD).max() < 30.0 * 1.01
+    assert no_ground[0].all()
+
+
+def test_points_of_wrong_shape_are_rejected():
+    with pytest.raises(ValueError):
+        CameraModel().pixels_of_ground([1.0, 2.0, 3.0], 640, 360)
+
+
+def test_camera_matches_the_picture_of_the_a4_sheet():
+    """Row 233 is 20 cm ahead of the front wheels, and the horizon is at row 192."""
+    camera_model = CameraModel()
+    forward = camera_model.ground_seen_by_pixels(640, 360, 200.0)[0]
+    assert forward[233, 320] - config.WHEELBASE == pytest.approx(20.0, abs=0.5)
+    assert camera_model.pixels_of_ground((1e6, 0.0), 640, 360)[0, 1] == pytest.approx(192, abs=0.5)
+    # The near edge of the sheet is 21 cm wide. Its right corner is hidden in the picture.
+    left, right = camera_model.pixels_of_ground([(24.0, -10.5), (24.0, 10.5)], 640, 360)
+    assert right[0] - left[0] == pytest.approx(272, abs=20)

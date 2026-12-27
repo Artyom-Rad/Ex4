@@ -1,0 +1,217 @@
+# Race Ex4: autonomous track car
+
+A small WiFi camera car that drives itself along a dashed line on hand-drawn
+tracks, and a simulator of the car and the tracks.
+
+**Status:** step 6 of 7. The steering is being adjusted to the turning radii that were
+measured last, see [docs/measured-car.md](docs/measured-car.md). The car drives by what its
+camera sees, and every run is saved. Driving forward and steering were tested on the real car. It has
+not driven by itself yet.
+[docs/acceptance.md](docs/acceptance.md) shows what is done and what is open.
+The plan is in [docs/plan.md](docs/plan.md).
+
+## The problem
+
+The car has a camera on its roof and no computer of its own that can drive.
+It sends video to a computer over WiFi, and the computer sends back steering
+and speed. The software has to:
+
+1. Find the dashed line and the two border lines in each video frame, on white
+   and on pink boards, in changing light.
+2. Steer along the dashed line without crossing a border line.
+3. Complete as many clockwise laps as possible in one minute: fast on straights,
+   slower before turns.
+4. Act only on fresh frames, because a late command steers the car by an old
+   picture.
+5. Recover when the dashed line disappears, and stop when there is nothing to
+   follow.
+6. Save enough data from every run to find out what went wrong.
+
+## Scope
+
+### Included
+
+- Line detection with classic computer vision, one algorithm for every track.
+- A video overlay: lane center, yellow line, limit line, four dots, steering
+  (0-100) and speed.
+- Steering, recovery, speed control and lap counting.
+- A simulator with the four boards from the pictures in `Race Ex4.docx`.
+- For each run: original video, overlay video, frame CSV and turns CSV, plus
+  line visibility and a latency report.
+- A fixed benchmark for the simulator and for real videos.
+- A document that defines the training mechanism (automatic parameter tuning).
+  The tuning itself is not built.
+- The link to the real car, with a dry-run mode that sends nothing.
+- Manual keyboard driving, as an option.
+
+### Not included
+
+- AI models, reinforcement learning or any other model training.
+- Depth estimation, obstacle detection and mapping for finding the way home.
+- Reverse in autonomous driving.
+- Support for other car models, and changes to the car's hardware or firmware.
+
+The testing strategy will be written later.
+
+## The car and the tracks
+
+- The car is an RCFPV, model 6401. The address, port and packet layout come from the
+  reference repository
+  [naomital/my-car-control](https://github.com/naomital/my-car-control). Driving forward
+  and steering were tested on our car.
+- Steering is 0 to 100: 50 is straight, 25 is 45 degrees left, 75 is 45 degrees
+  right. This is the wanted direction. The wheels reach only about 14 degrees left
+  (42.1 on the scale) and 19.5 degrees right (60.8). Beyond that the car gets the
+  outermost byte of that side.
+- There are four boards: white #1, pink 2 and pink 4, each 70 x 100 cm, and a
+  white board without a number, whose size is not known. The lines are black,
+  about 0.5 cm wide, with dashes of 1 to 7 cm.
+- Measured: 95 cm/s at speed 100 (byte `0xFF`) and about 21 to 26 cm/s at speed 20 (`0x99`).
+  The turning radius, to the middle of the car, is 16 cm left and 11.5 cm right at speed 20,
+  and grows with the speed. The lens is 3 cm high, tilted 2.5 degrees upward and 110
+  degrees wide.
+- `SPEED_LIMIT` in `src/config.py` is the highest speed the program sends by itself. Raise
+  it only after a clean lap.
+
+## Values that are not measured yet
+
+These values are placeholders, marked TEMPORARY in `src/config.py`. A result that
+depends on them says nothing certain about the real car.
+
+| Value | Placeholder | Status |
+|---|---|---|
+| Distance from rear axle to lens | 3 cm | Assumed |
+| Time for the car to change speed | 0.15 s | Assumed |
+| Video delay | 0.1 s | Assumed |
+| Command delay | 0.05 s | Assumed |
+| Freshness window | 0.25 s | Assumed, to be set from the measured latency |
+| Noise in the simulated picture | 3 gray levels | Chosen by eye |
+| Lane width when only one border is visible | 12 cm | Assumed |
+| Lane widths of boards #1 and 4 | Taken from the pictures | Not measured, about 10 to 14 cm |
+| Size of the white board without a number | Board not built yet | Not measured, the sources disagree |
+
+The turning radius is measured from the center of the circle to the middle of the car.
+
+## Run the simulator
+
+```powershell
+python src/main.py simulate --board 2
+```
+
+Boards 1, 2 and 4 are available. Any key in the window stops the run. Options:
+`--seconds`, `--turn-speed` and `--straight-speed` (0 to 100), and `--no-window`. The
+tests run with `python -m pytest -q`.
+
+### Files of a run
+
+Each run gets a folder in `output/`:
+
+| File | Content |
+|---|---|
+| `original.mp4` | Every frame that arrived |
+| `overlay.mp4` | The same frames with the lines, the dots, steering and speed |
+| `frames.csv` | One row for each frame: `time`, `frame`, `wheel`, `speed`. A processed frame has the command that was sent because of it. A skipped frame has the command that was in force when it arrived. |
+| `turns.csv` | One row for each turn: number, lap, direction, size in degrees, start and end in seconds and in driven cm, and whether the track memory held the speed down before it |
+| `timing.csv` | When each stage finished with each processed frame, and whether it saw the dashed line |
+| `summary.txt` | Line visibility, latency percentiles, dropped frames, turns and laps |
+
+Times are in seconds from the first frame. Times in the CSV files are exact, while the
+videos play at a constant 25 frames per second.
+
+### How it steers
+
+`steering = 50 + (0.3 * slope + 3 * offset) * 25 / 45`, limited to 0-100. The slope is
+the direction from the orange dot to the blue dot, in degrees to the right. The offset
+is how far the lane center is to the right of the car, in cm, 10 cm ahead. Before that,
+the points are moved to where they will be when the command takes effect.
+
+Left turns start earlier, because the car turns widely to the left. The circle through a
+lane point ahead has the radius `distance² / (2 * right)`. If a point 10 to 25 cm ahead
+needs at least 70% of the largest left wheel angle, the car turns left at once.
+
+| State | When | What the car does |
+|---|---|---|
+| Follow | The dashed line is close | Steers by the formula |
+| Finish turn | The line is lost in a turn | Follows the line it remembers, or holds the steering for up to 0.5 s |
+| Align | Only border lines are visible | Steers to the center between them |
+| Stopped | Nothing to follow | Stops, and drives on when a line is visible again |
+
+### Turns and laps
+
+The turns, the track memory and one of the two lap counts are estimated from the
+commands, because the car does not report its position. In the simulator the true
+number of laps is printed next to it. On the real car, check the laps on the video.
+
+## Drive the real car
+
+Read [docs/race-day.md](docs/race-day.md) first.
+
+```powershell
+python src/main.py steering-test     # how far the wheels turn, motor off, dry run
+python src/main.py manual            # keyboard, dry run
+python src/main.py drive             # by itself, dry run
+python src/main.py drive --send      # by itself, really drives the car
+```
+
+Without `--send` the packets are printed and nothing is sent. Both modes need the video
+stream of the car. To try them without a car, add `--video videos/7.mp4`. Such a run can
+never send.
+
+| Key in manual mode | Action |
+|---|---|
+| A / D | Steer left / right |
+| C | Center the steering |
+| W / S | Drive forward / backward |
+| + / - | Raise / lower the forward speed, also while driving. The picture shows the value and `MAXIMUM` at the end of the range. |
+| Space | Stop, keep the steering |
+| X | Stop and center the steering |
+| P | Save a screenshot in `output/` |
+| Q / Esc | Quit and stop the car |
+
+In `drive`, any key in the video window stops the car.
+
+## Find the lines in videos
+
+```powershell
+python src/main.py video videos/7.mp4 videos/8.mp4 videos/12.mp4 videos/17.mp4
+```
+
+This saves each video with the overlay, and a CSV with the steering and speed that the
+program would command, in `output/` and prints in how many frames a
+line was found. Video 12 shows a different track, with white dashes on a dark road.
+Lines found there are not reliable.
+
+| Color | Meaning |
+|---|---|
+| Yellow line | The dashed line |
+| Green dot | The point of the yellow line closest to the car. The front of the car is below the picture, so the dot is at the lowest visible point. |
+| Orange and blue dots | Near and far end of the next dash |
+| Pink line | The limit up to which dashes are used for steering, 25 cm from the rear axle |
+| Red dot | The farthest visible point of the track, only beyond the limit |
+| Light blue line | Center of the lane |
+| Small dark red dots | Points found on the border lines |
+
+## Benchmark
+
+```powershell
+python src/main.py benchmark
+```
+
+This drives 60 simulated seconds on every board, runs detection on every video in
+`videos/`, and saves `benchmark.csv`. It takes several minutes. Two runs of the same
+version give the same laps and detections. Only the processing times change. The full
+latency, with the video link, is in the `summary.txt` of a run.
+
+## Requirements
+
+Python 3.8 or later, with `opencv-python`, `numpy` and `pytest`.
+
+## Folders
+
+| Path | Content |
+|---|---|
+| `src/` | Source code. Board geometry is in `src/tracks/`. |
+| `tests/` | Automated tests |
+| `docs/` | Plan, measurements, reviews and race-day checklist |
+| `output/` | Files saved by runs |
+| `videos/`, `my-car-control/` | Inputs and reference, not changed by this project |

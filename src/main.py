@@ -1,0 +1,319 @@
+"""Command line of the project. Run with --help to see the options."""
+
+from __future__ import annotations
+
+import argparse
+import time
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+import config
+import reports
+from benchmark import run_benchmark
+from car_link import CarLink, DryRunLink, UdpLink
+from controller import Controller
+from detection import LineDetector
+from manual import drive_manually
+from overlay import Overlay
+from pipeline import Pipeline
+from recorder import VideoRecorder
+from shutdown import stop_request
+from simulator import Simulator, draw_car_on_board
+from sources import CarCamera, RecordedVideo
+from steering_test import find_steering_ends
+from track import available_tracks, load_track
+from video_files import check_shape, open_video, open_video_writer, read_frames, video_size
+
+SIMULATOR_WINDOW = "Simulator: board and car camera (any key stops)"
+CAMERA_WINDOW = "Car camera (ANY KEY STOPS THE CAR)"
+NO_KEY = -1
+
+
+def parse_arguments() -> argparse.Namespace:
+    # Without abbreviations, so that only the full --send can send.
+    parser = argparse.ArgumentParser(description="Autonomous track car", allow_abbrev=False)
+    modes = parser.add_subparsers(dest="mode", required=True, parser_class=partial(
+        argparse.ArgumentParser, allow_abbrev=False))
+
+    simulate_mode = modes.add_parser(
+        "simulate", help="drive the simulated car by what its camera sees")
+    simulate_mode.add_argument("--board", choices=available_tracks(), default="2")
+    simulate_mode.add_argument("--seconds", type=duration_value, default=30.0)
+    add_speed_options(simulate_mode)
+    simulate_mode.add_argument("--no-window", action="store_true")
+    simulate_mode.set_defaults(run=simulate)
+
+    drive_mode = modes.add_parser(
+        "drive", help="drive the real car by its camera (dry run unless --send is given)")
+    add_link_options(drive_mode)
+    drive_mode.add_argument("--seconds", type=duration_value, default=config.RACE_SECONDS)
+    add_speed_options(drive_mode, config.SPEED_LIMIT)
+    drive_mode.add_argument("--no-window", action="store_true")
+    drive_mode.set_defaults(run=drive_car)
+
+    manual_mode = modes.add_parser(
+        "manual", help="drive the real car with the keyboard (dry run unless --send is given)")
+    add_link_options(manual_mode)
+    manual_mode.set_defaults(run=drive_by_hand)
+
+    steering_mode = modes.add_parser(
+        "steering-test", help="find how far the wheels can turn, with the motor off "
+                              "(dry run unless --send is given)")
+    steering_mode.add_argument("--send", action="store_true",
+                               help="really send the packets to the car")
+    steering_mode.set_defaults(run=run_steering_test)
+
+    video_mode = modes.add_parser(
+        "video", help="find the lines in video files and save the overlay and the commands")
+    video_mode.add_argument("files", nargs="+", type=Path)
+    video_mode.set_defaults(run=process_videos)
+
+    benchmark_mode = modes.add_parser(
+        "benchmark", help="measure driving on all boards and detection on all videos")
+    benchmark_mode.add_argument("--seconds", type=duration_value, default=config.RACE_SECONDS,
+                                help="simulated driving time on each board")
+    benchmark_mode.set_defaults(run=benchmark)
+    return parser.parse_args()
+
+
+def add_speed_options(mode: argparse.ArgumentParser, limit: float = config.SPEED_MAX) -> None:
+    speed_type = partial(speed_value, limit=limit)
+    mode.add_argument("--turn-speed", type=speed_type, default=min(config.TURN_SPEED, limit),
+                      help=f"speed command in turns, 0 to {limit:g}")
+    mode.add_argument("--straight-speed", type=speed_type,
+                      default=min(config.STRAIGHT_SPEED, limit),
+                      help=f"speed command on straights, 0 to {limit:g}")
+
+
+def add_link_options(mode: argparse.ArgumentParser) -> None:
+    source = mode.add_mutually_exclusive_group()
+    source.add_argument("--send", action="store_true",
+                        help="really send the packets to the car")
+    source.add_argument("--video", type=Path,
+                        help="use a video file instead of the car camera, dry run only")
+
+
+def speed_value(text: str, limit: float = config.SPEED_MAX) -> float:
+    speed = float(text)
+    if not config.SPEED_STOP <= speed <= limit:
+        hint = "" if limit == config.SPEED_MAX else " (SPEED_LIMIT in src/config.py)"
+        raise argparse.ArgumentTypeError(f"the speed must be from 0 to {limit:g}{hint}")
+    return speed
+
+
+def duration_value(text: str) -> float:
+    seconds = float(text)
+    if not 0 < seconds < float("inf"):
+        raise argparse.ArgumentTypeError("the time must be more than 0 seconds")
+    return seconds
+
+
+def create_run_folder(run_name: str) -> Path:
+    """Made before the run starts, so that a problem shows up early."""
+    folder = config.OUTPUT_FOLDER / f"{datetime.now():%Y%m%d_%H%M%S}_{run_name}"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def show(window_name: str, picture: np.ndarray) -> bool:
+    """Show a picture. False if the user pressed any key or closed the window.
+
+    Any key, because Q alone would fail with Caps Lock or a Hebrew keyboard layout.
+    """
+    cv2.imshow(window_name, picture)
+    key_pressed = cv2.waitKey(30) != NO_KEY
+    window_closed = cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1
+    return not (key_pressed or window_closed)
+
+
+def simulate(arguments: argparse.Namespace) -> None:
+    track = load_track(arguments.board)
+    simulator = Simulator(track)
+    board = track.draw()
+
+    def show_board_and_camera(camera_picture: np.ndarray) -> bool:
+        height = config.FRAME_HEIGHT
+        width = round(height * config.BOARD_LENGTH / config.BOARD_WIDTH)
+        top_view = cv2.resize(draw_car_on_board(board, simulator.state), (width, height),
+                              interpolation=cv2.INTER_AREA)
+        return show(SIMULATOR_WINDOW, np.hstack([top_view, camera_picture]))
+
+    def simulator_lines() -> list:
+        return [f"Times the car left the lane: {simulator.left_lane_count}",
+                f"Full laps inside the lane: {simulator.lap_count}"]
+
+    run_autonomously(arguments, f"board_{track.name}", simulator, config.FRAME_RATE, simulator,
+                     show_board_and_camera, simulator_lines)
+
+
+def drive_car(arguments: argparse.Namespace) -> None:
+    source, link = open_source_and_link(arguments)
+    try:
+        check_shape(source.size)
+        print("Any key in the video window, or Ctrl+C here, stops the car")
+        run_autonomously(arguments, "car", source, source.frame_rate, link,
+                         lambda camera_picture: show(CAMERA_WINDOW, camera_picture),
+                         lambda: [f"Packets sent to the car: {'yes' if arguments.send else 'no'}"])
+    finally:
+        link.close()
+        source.close()
+
+
+def drive_by_hand(arguments: argparse.Namespace) -> None:
+    source, link = open_source_and_link(arguments)
+    try:
+        with stop_request() as stop_requested:
+            drive_manually(source, link, stop_requested)
+    finally:
+        link.close()
+        source.close()
+
+
+def run_steering_test(arguments: argparse.Namespace) -> None:
+    link: CarLink = UdpLink() if arguments.send else DryRunLink()
+    print("Sending to the car" if arguments.send else "Dry run: nothing is sent to the car")
+    try:
+        find_steering_ends(link)
+    except KeyboardInterrupt:
+        print("Stopped by the user")
+    finally:
+        link.close()
+
+
+def open_source_and_link(arguments: argparse.Namespace) -> tuple:
+    """The source comes first: without a picture nothing may be sent."""
+    source = RecordedVideo(arguments.video) if arguments.video else CarCamera()
+    link: CarLink = UdpLink() if arguments.send else DryRunLink()
+    print(f"Video: {source.size[0]}x{source.size[1]}, {source.frame_rate:.1f} frames per second")
+    print("Sending to the car" if arguments.send else "Dry run: nothing is sent to the car")
+    return source, link
+
+
+def run_autonomously(arguments: argparse.Namespace, run_name: str, source, frame_rate: float,
+                     car, show_picture, result_lines) -> None:
+    """Drive until the time is over, the source ends or the user quits. Then save."""
+    run_folder = create_run_folder(run_name)
+    detector, overlay = LineDetector(), Overlay()
+    controller = Controller(arguments.turn_speed, arguments.straight_speed)
+    recorder = VideoRecorder(run_folder / "original.mp4", frame_rate)
+    pipeline = Pipeline(source, detector.detect, controller.decide, car, recorder.add)
+    end_time = time.perf_counter() + arguments.seconds
+
+    with stop_request() as stop_requested:
+        pipeline.start()
+        try:
+            keep_going = True
+            while (keep_going and pipeline.is_running and not stop_requested.is_set()
+                   and time.perf_counter() < end_time):
+                if arguments.no_window or pipeline.newest_view is None:
+                    time.sleep(config.WAIT_TIMEOUT)
+                else:
+                    frame, detection = pipeline.newest_view
+                    image = cv2.resize(frame.image, (config.FRAME_WIDTH, config.FRAME_HEIGHT))
+                    keep_going = show_picture(
+                        overlay.draw(image, detection, pipeline.last_command))
+        finally:
+            pipeline.stop()
+            cv2.destroyAllWindows()
+            save_run(run_folder, recorder, pipeline, controller, result_lines())
+    if pipeline.error is not None:
+        raise pipeline.error
+
+
+def save_run(run_folder: Path, recorder: VideoRecorder, pipeline: Pipeline,
+             controller: Controller, more_lines: list) -> None:
+    """Save the files of a run. Tables and videos do not depend on each other."""
+    print("Saving, please wait")
+    frame_reports = reports.report_frames(
+        recorder.frames, pipeline.results, pipeline.command_changes)
+    try:
+        save_tables(run_folder, recorder, pipeline, controller, frame_reports, more_lines)
+    finally:
+        recorder.close()
+    if recorder.frames:
+        reports.write_overlay_video(run_folder / "original.mp4", run_folder / "overlay.mp4",
+                                    frame_reports)
+    print(f"Saved in {run_folder}")
+
+
+def save_tables(run_folder: Path, recorder: VideoRecorder, pipeline: Pipeline,
+                controller: Controller, frame_reports: list, more_lines: list) -> None:
+    turns = controller.lap_tracker.turns
+    run_start = recorder.frames[0].captured_at if recorder.frames else 0.0
+    reports.write_timing(run_folder / "timing.csv", pipeline.results, run_start)
+    reports.write_frames(run_folder / "frames.csv", recorder.frames, frame_reports)
+    reports.write_turns(run_folder / "turns.csv", turns, run_start)
+
+    visibility = reports.line_visibility([result.detection for result in pipeline.results])
+    summary = "\n".join([
+        f"Frames recorded: {len(recorder.frames)}",
+        f"Frames processed: {len(pipeline.results)}",
+        f"Line visibility: {visibility:.1f}%",
+        *reports.latency_lines(pipeline.results, pipeline.dropped_count),
+        f"Turns: {len(turns)}",
+        f"Laps estimated from the commands: {controller.lap_tracker.lap_count}",
+        *more_lines,
+        f"Error: {pipeline.error or 'none'}",
+    ])
+    (run_folder / "summary.txt").write_text(summary + "\n", encoding="utf-8")
+    print(summary)
+
+
+def process_videos(arguments: argparse.Namespace) -> None:
+    names = [path.stem for path in arguments.files]
+    if len(set(names)) < len(names):
+        raise ValueError("Two videos have the same name, so their results would collide")
+    run_folder = create_run_folder("videos")
+    for path in arguments.files:
+        process_video(path, run_folder)
+
+
+def process_video(source_path: Path, run_folder: Path) -> None:
+    """Save the video with the lines and the commands that we would send.
+
+    The car in a recorded video does not follow these commands.
+    """
+    video = open_video(source_path)
+    writer = open_video_writer(run_folder / f"{source_path.stem}_overlay.mp4",
+                               video.get(cv2.CAP_PROP_FPS), video_size(video))
+    controller = Controller(min(config.TURN_SPEED, config.SPEED_LIMIT),
+                            min(config.STRAIGHT_SPEED, config.SPEED_LIMIT))
+    detector, overlay = LineDetector(), Overlay()
+    detections, rows = [], []
+    try:
+        for frame_time, image in read_frames(video):
+            detection = detector.detect(image)
+            command = controller.decide(detection, frame_time, frame_time)
+            writer.write(overlay.draw(image, detection, command))
+            detections.append(detection)
+            rows.append((f"{frame_time:.3f}", len(rows) + 1,
+                         f"{command.steering:.1f}", f"{command.speed:.1f}"))
+    finally:
+        video.release()
+        writer.release()
+        reports.write_table(run_folder / f"{source_path.stem}_frames.csv",
+                            reports.FRAME_HEADER, rows)
+    if not rows:
+        raise ValueError(f"The video {source_path} has no frames")
+    borders = 100 * sum(detection.sees_borders for detection in detections) / len(detections)
+    print(f"{source_path.name}: {len(rows)} frames, "
+          f"dashed line in {reports.line_visibility(detections):.1f}%, "
+          f"borders in {borders:.1f}%, saved in {run_folder}")
+
+
+def benchmark(arguments: argparse.Namespace) -> None:
+    run_folder = create_run_folder("benchmark")
+    videos = sorted(config.VIDEOS_FOLDER.glob("*.mp4"))
+    if not videos:
+        print(f"Warning: no videos in {config.VIDEOS_FOLDER}, only the boards are measured")
+    run_benchmark(available_tracks(), videos, arguments.seconds, run_folder / "benchmark.csv")
+    print(f"Saved in {run_folder}")
+
+
+if __name__ == "__main__":
+    parsed_arguments = parse_arguments()
+    parsed_arguments.run(parsed_arguments)

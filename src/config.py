@@ -1,0 +1,209 @@
+"""All settings of the project.
+
+A value marked TEMPORARY was not measured on the real car. It is a placeholder
+that lets the simulator run, and has to be replaced after a measurement.
+Lengths are in centimeters, times in seconds and angles in degrees.
+"""
+
+from pathlib import Path
+
+# --- Track (Race Ex4.docx, "Track info") -------------------------------------
+BOARD_LENGTH = 100.0
+BOARD_WIDTH = 70.0
+LINE_WIDTH = 0.5
+
+# --- Car (Race Ex4.docx, "Car specs") ----------------------------------------
+CAR_LENGTH = 6.8
+CAR_BODY_WIDTH = 3.0
+WHEELBASE = 4.0
+FRONT_TRACK_WIDTH = 3.0
+REAR_TRACK_WIDTH = 3.2
+
+# Measured: (speed command, real speed in cm per second). The real speed does not grow
+# evenly with the command. 20 is the mean of a left turn (26) and a right turn (21) with the
+# steering bytes below. 60 is the mean of two turns with the old steering bytes. The last
+# three were timed over 1 m on a straight. Between 0 and 20 nothing was measured.
+REAL_SPEEDS = ((0.0, 0.0), (20.0, 23.5), (60.0, 73.0), (95.3, 90.0), (98.4, 94.0), (100.0, 95.0))
+# Measured with full steering: (real speed, radius to the middle of the car). Exact to
+# about 0.5 cm at speed 20 and 1 cm at speed 60.
+# Turns get wider at higher speed. To the right at 70 cm per second the radius grew from
+# 13 to 17, and the last value is used.
+# TEMPORARY: the second value of each side was measured with the old bytes 0x40 and 0xC0.
+TURNING_RADII_LEFT = ((26.0, 16.0), (76.0, 22.5))
+TURNING_RADII_RIGHT = ((21.0, 11.5), (70.0, 17.0))
+SPEED_RESPONSE_TIME = 0.15  # TEMPORARY, time to close 63% of a speed difference
+COMMAND_DELAY = 0.05        # TEMPORARY, from sending a command to its effect
+VIDEO_DELAY = 0.1           # TEMPORARY, from taking a frame to receiving it
+
+# --- Commands ----------------------------------------------------------------
+STEERING_CENTER = 50.0
+STEERING_MIN = 0.0
+STEERING_MAX = 100.0
+DEGREES_PER_STEERING_UNIT = 45.0 / 25.0  # 25 units on the scale are 45 degrees
+SPEED_STOP = 0.0
+SPEED_MAX = 100.0
+
+# --- Camera ------------------------------------------------------------------
+# Measured from a picture of an A4 sheet, taken by the camera of the car.
+CAMERA_HEIGHT = 3.0           # height of the lens center
+CAMERA_PITCH = 2.5            # positive is tilted upward
+CAMERA_FIELD_OF_VIEW = 110.0  # horizontal
+# In the middle of a picture of FRAME_WIDTH. The horizon is 12.5 rows below the middle, and
+# the tilt is 2.5 degrees. Toward the sides a degree gets more pixels.
+CAMERA_PIXELS_PER_DEGREE = 5.0
+CAMERA_FORWARD = 3.0          # TEMPORARY, from the rear axle to the lens
+FRAME_WIDTH = 640
+FRAME_HEIGHT = 360
+FRAME_RATE = 25.0           # close to the average rate of videos 7, 8 and 12
+
+# --- Simulated picture -------------------------------------------------------
+# Colors and noise were chosen by eye from the pictures and videos.
+BOARD_PIXELS_PER_CM = 20
+CAMERA_SUPERSAMPLING = 2    # draw larger and shrink, so far lines stay smooth
+VIEW_DISTANCE = 200.0       # ground farther than this is drawn as wall
+BOARD_COLORS = {"white": (225, 225, 225), "pink": (180, 150, 235)}  # BGR
+LINE_COLOR = (30, 30, 30)
+START_LINE_COLOR = (120, 50, 50)
+START_LINE_WIDTH = 0.7     # the hand-drawn chequered strip on board 1
+FLOOR_COLOR = (105, 110, 115)
+WALL_COLOR = (170, 185, 190)
+IMAGE_NOISE = 3.0           # TEMPORARY, standard deviation, in gray levels
+NOISE_SEED = 1
+SIMULATION_STEP = 0.01
+
+# --- Timing ------------------------------------------------------------------
+COMMAND_REPEAT_RATE = 20.0  # per second, as in beginner_car_control.py
+FRESHNESS_WINDOW = 0.25     # TEMPORARY, set after measuring the real link
+THREAD_STOP_TIMEOUT = 15.0  # longer than STOP_TIMEOUT and the video timeout
+WAIT_TIMEOUT = 0.1          # how often a waiting thread checks if it must stop
+
+# --- Line detection ----------------------------------------------------------
+# Frames are shrunk to this size before detection.
+DETECTION_WIDTH = 320
+DETECTION_HEIGHT = 180
+# The frame is turned into a view of the ground from above, in this area.
+# Distances are from the rear axle, forward and to each side. Steering uses the
+# near part. The far part is for the red dot, which announces the next turn.
+GROUND_VIEW_NEAR = 4.0
+GROUND_VIEW_FAR = 45.0
+GROUND_VIEW_SIDE = 22.0
+GROUND_PIXELS_PER_CM = 4
+
+# Color rules. A pixel belongs to a line if it is darker than this part of the
+# board around it, whatever the board color is.
+LINE_DARKNESS = 0.7
+LINE_SURROUNDINGS = 1.6     # width of the area that is compared, in cm
+# The surroundings must be about as bright as the board, so that dark gaps in the
+# floor are not lines. Most of the view is board, so a high percentile of the
+# brightness is a typical board pixel and not a dark floor.
+BOARD_BRIGHTNESS = 0.5
+BOARD_PERCENTILE = 70
+# A pixel is blue ink, and not a line, if it keeps this much more of the blue light
+# of the board than of the red. On the black lines in videos 7, 8 and 17 the 99th
+# percentile is 0.11. In warm light the start line of board 1 needs a value below 0.15.
+BLUE_INK = 0.13
+
+# Shape rules, in cm. Wider than the written sizes, because pictures are blurred.
+DASH_LENGTH_MIN = 0.5
+DASH_LENGTH_MAX = 8.0
+DASH_WIDTH_MAX = 1.7
+BORDER_LENGTH_MIN = 5.0     # shorter pieces that are no dashes are dirt
+
+# Rules for joining dashes to a chain. A cost is a gap in cm that grows with the
+# change of direction, so a gap to the side has to be smaller.
+DASH_COST_MAX = 5.5         # between two dashes
+SECOND_DASH_COST_MAX = 8.0  # the same, while the direction of the line is only a guess
+CHAIN_ANGLE_MAX = 55.0      # largest change of direction between two dashes
+FIRST_DASH_COST_MAX = 16.0  # from the front of the car to the first dash
+FIRST_ANGLE_MAX = 100.0     # while the direction of the line is not known yet
+CROSSWISE_LENGTH = 1.3      # a longer piece must lie along the driving direction,
+CROSSWISE_ANGLE = 60.0      # up to this angle
+
+# A line that begins farther away than this is not reached yet. Until then the car
+# drives between the borders, or it would cut the corner on the way to the line.
+REACHED_DISTANCE = 15.0
+
+# Rules for choosing between chains, in cm of cost.
+DASH_SCORE = 3.0            # what each dash of a chain is worth
+SCORED_DASHES_MAX = 4       # more dashes than this do not make a chain better
+SIDEWAYS_PENALTY = 4.0      # for a chain that starts at a right angle to the car
+CROSSWISE_PENALTY = 10.0    # for a chain that starts with a crosswise piece
+
+BORDER_SEARCH_FAR = 14.0    # borders are searched up to this far beside the line
+WALK_STEP = 1.5             # step along the lane when only borders are visible
+TYPICAL_LANE_WIDTH = 12.0   # TEMPORARY, used when only one border line is visible
+LOOK_AHEAD_LIMIT = 25.0     # up to here a dash may be used for steering
+
+# --- Steering ----------------------------------------------------------------
+# steering angle = SLOPE_GAIN * slope + CENTER_GAIN * offset, where the slope is the
+# direction from the orange to the blue dot in degrees, and the offset is the
+# distance of the lane center from the middle of the car, in cm.
+# Tuned in the simulator.
+SLOPE_GAIN = 0.3
+CENTER_GAIN = 3.0
+CENTER_DISTANCE = 10.0      # the offset is taken this far ahead of the rear axle
+STEERING_SMOOTHING = 0.06   # time constant in seconds, against short uneven dashes
+# The car turns widely to the left, so left turns start early: as soon as reaching a
+# point of the line ahead needs this part of the largest wheel angle to the left.
+EARLY_TURN_SHARE = 0.7
+EARLY_TURN_DISTANCE = 25.0  # points farther than this from the rear axle can wait
+
+# --- Speed --------------------------------------------------------------------
+# The real car never gets more than SPEED_LIMIT. Raise it only after a clean lap.
+SPEED_LIMIT = 20.0
+# Tuned in the simulator with the measured car.
+STRAIGHT_SPEED = 40.0
+TURN_SPEED = 20.0           # default, the operator can change it for each run
+TURN_ANGLE = 25.0           # the line ahead bends more than this in a turn, degrees
+STRAIGHT_FRAMES_MIN = 3     # frames in a row that must look straight before speeding up
+BRAKING_DISTANCE = 35.0     # slow down when a frame shows a turn closer than this
+
+# --- Estimated motion ---------------------------------------------------------
+MOTION_HISTORY_LENGTH = 200  # steps of SIMULATION_STEP, so 2 seconds
+
+# --- Turns and laps, found from the estimated motion --------------------------
+TURN_WINDOW = 6.0           # the direction is compared over this distance, in cm
+TURN_WINDOW_DEGREES = 15.0  # a larger change over the window is a turn
+TURN_DEGREES_MIN = 30.0     # smaller turns are only corrections
+LAP_DEGREES = 300.0         # a lap is 360, with room for errors of the estimate
+
+# --- Lost line ----------------------------------------------------------------
+# The times fit a turn speed of about 24 cm per second.
+IN_TURN_STEERING = 5.0      # farther than this from the center means turning (9 degrees)
+FINISH_TURN_TIME = 1.0      # longest time to follow the remembered line in a turn
+BLIND_TURN_TIME = 0.5       # longest time to hold the steering after the line was lost
+BLOCKED_SLOPE = 90.0        # slope to use when a border blocks the way, degrees
+
+# --- Link to the real car -----------------------------------------------------
+# The values come from beginner_car_control.py. Driving forward and steering were tested
+# on our car, an RCFPV model 6401.
+CAR_ADDRESS = "172.16.11.1"
+CONTROL_PORT = 23458
+STREAM_ADDRESS = "rtsp://172.16.11.1/live/ch00_1"
+BASE_PACKET = bytes.fromhex("ca 47 d5 00 00 00 00 00 66 80 80 80 00 00 80 99")
+STEERING_OFFSET = 9
+THROTTLE_OFFSET = 10
+CHECKSUM_OFFSET = 14
+CHECKSUM_INPUT_OFFSETS = (9, 10, 11)  # combined with XOR
+CENTER_BYTE = 0x80
+# Found with steering-test on the real car: beyond them the wheels do not turn further.
+STEERING_BYTE_LEFT = 0x38
+STEERING_BYTE_RIGHT = 0xC8
+STOP_BYTE = 0x80
+FORWARD_BYTE = 0xFF         # speed 100. Speed 20 is 0x99, and 60 is 0xCC.
+BACKWARD_BYTE = 0x76        # manual driving only
+
+FRAME_RATE_RANGE = (5.0, 120.0)  # a stream may report a rate that is nonsense
+STREAM_TIMEOUT_MS = 3000    # waiting longer than this means that the stream is lost
+STOP_REPEATS = 10
+STOP_INTERVAL = 0.05
+STOP_TIMEOUT = 10.0         # how long to try to stop the car without a network
+MANUAL_STEERING_STEP = 4
+MANUAL_THROTTLE_STEP = 2    # change of the forward byte for each + or - key
+RECORDING_WIDTH_MAX = 1280  # larger frames are shrunk, because writing them is slow
+
+# --- Benchmark ----------------------------------------------------------------
+RACE_SECONDS = 60.0
+VIDEOS_FOLDER = Path(__file__).resolve().parent.parent / "videos"
+
+OUTPUT_FOLDER = Path(__file__).resolve().parent.parent / "output"

@@ -1,0 +1,372 @@
+"""Finds the dashed line and the border lines in a camera frame.
+
+1. The frame is turned into a view of the ground from above, in centimeters.
+2. Pixels that are darker than the board around them are line pixels.
+3. Connected line pixels form pieces. Short pieces are dashes, long ones borders.
+4. Starting at the car, dashes that continue each other are joined to a chain.
+
+All points are (forward, right) in centimeters from the middle of the rear axle.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Optional
+
+import cv2
+import numpy as np
+
+import config
+from camera_model import CameraModel
+
+CAR_FRONT = np.array([config.WHEELBASE / 2 + config.CAR_LENGTH / 2, 0.0])
+STRAIGHT_AHEAD = np.array([1.0, 0.0])
+
+
+@dataclass(frozen=True)
+class Dash:
+    near: np.ndarray
+    far: np.ndarray
+    is_cut: bool = False  # part of it is outside the picture
+
+    @property
+    def middle(self) -> np.ndarray:
+        return (self.near + self.far) / 2
+
+    def lies_across(self, direction: np.ndarray) -> bool:
+        """True for a long piece at a large angle, such as part of a start line."""
+        length = math.dist(self.near, self.far)
+        alignment = (self.far - self.near) @ direction / length
+        # The visible part of a cut dash can look wider than long.
+        return (not self.is_cut and length > config.CROSSWISE_LENGTH
+                and alignment < math.cos(math.radians(config.CROSSWISE_ANGLE)))
+
+    def reversed(self) -> "Dash":
+        return Dash(self.far, self.near, self.is_cut)
+
+
+@dataclass(frozen=True)
+class LanePoint:
+    """The lane at one place. A border that was not found is None."""
+
+    center: np.ndarray
+    left_border: Optional[np.ndarray]
+    right_border: Optional[np.ndarray]
+
+
+@dataclass(frozen=True)
+class Detection:
+    dashes: list
+    yellow_line: np.ndarray  # from the car along the dashes, empty without dashes
+    green: Optional[np.ndarray]
+    orange: Optional[np.ndarray]
+    blue: Optional[np.ndarray]
+    red: Optional[np.ndarray]
+    lane: list  # one LanePoint for each place where a border was found
+    border_ahead: Optional[np.ndarray]  # where a border blocks the way to the line
+
+    @property
+    def sees_dashed_line(self) -> bool:
+        return bool(self.dashes)
+
+    @property
+    def reaches_dashed_line(self) -> bool:
+        """True if the dashed line begins close enough to steer by it."""
+        return (self.sees_dashed_line
+                and np.linalg.norm(self.dashes[0].near) <= config.REACHED_DISTANCE)
+
+    @property
+    def sees_borders(self) -> bool:
+        return bool(self.lane) or self.border_ahead is not None
+
+
+class GroundView:
+    """Turns a frame into a picture of the ground from above."""
+
+    def __init__(self, camera_model: CameraModel):
+        step = 1 / config.GROUND_PIXELS_PER_CM
+        forward, right = np.meshgrid(
+            np.arange(config.GROUND_VIEW_FAR, config.GROUND_VIEW_NEAR, -step),
+            np.arange(-config.GROUND_VIEW_SIDE, config.GROUND_VIEW_SIDE, step),
+            indexing="ij",
+        )
+        points = np.column_stack([forward.ravel(), right.ravel()])
+        pixels = camera_model.pixels_of_ground(points, config.DETECTION_WIDTH, config.DETECTION_HEIGHT)
+        self._frame_columns = pixels[:, 0].reshape(forward.shape).astype(np.float32)
+        self._frame_rows = pixels[:, 1].reshape(forward.shape).astype(np.float32)
+        outside = (
+            (self._frame_columns < 0) | (self._frame_columns > config.DETECTION_WIDTH - 1)
+            | (self._frame_rows > config.DETECTION_HEIGHT - 1)
+        )
+        # The margin removes the dark edge between the picture and the outside.
+        outside = cv2.dilate(outside.astype(np.uint8), np.ones((3, 3), np.uint8))
+        self.is_visible = outside == 0
+        outside[0], outside[-1], outside[:, 0], outside[:, -1] = 1, 1, 1, 1
+        self.is_edge = cv2.dilate(outside, np.ones((3, 3), np.uint8)) == 1
+
+    def look(self, frame_image: np.ndarray) -> np.ndarray:
+        size = (config.DETECTION_WIDTH, config.DETECTION_HEIGHT)
+        if frame_image.shape[1::-1] != size:
+            frame_image = cv2.resize(frame_image, size, interpolation=cv2.INTER_AREA)
+        return cv2.remap(frame_image, self._frame_columns, self._frame_rows, cv2.INTER_LINEAR)
+
+    def to_ground(self, columns, rows) -> np.ndarray:
+        scale = config.GROUND_PIXELS_PER_CM
+        return np.column_stack([
+            config.GROUND_VIEW_FAR - np.asarray(rows) / scale,
+            np.asarray(columns) / scale - config.GROUND_VIEW_SIDE,
+        ])
+
+    def values_at(self, mask: np.ndarray, points: np.ndarray) -> np.ndarray:
+        """Values of a mask at ground points. Points outside the view give False."""
+        scale = config.GROUND_PIXELS_PER_CM
+        rows = np.round((config.GROUND_VIEW_FAR - points[:, 0]) * scale).astype(int)
+        columns = np.round((points[:, 1] + config.GROUND_VIEW_SIDE) * scale).astype(int)
+        height, width = mask.shape
+        inside = (rows >= 0) & (rows < height) & (columns >= 0) & (columns < width)
+        values = np.zeros(len(points), bool)
+        values[inside] = mask[rows[inside], columns[inside]]
+        return values
+
+
+class LineDetector:
+    def __init__(self, camera_model: CameraModel = CameraModel()):
+        self._view = GroundView(camera_model)
+
+    def detect(self, frame_image: np.ndarray) -> Detection:
+        line_mask = self._find_line_pixels(self._view.look(frame_image))
+        candidates, border_mask = self._split_pieces(line_mask)
+        dashes = self._join_dashes(candidates, border_mask)
+        if not dashes:
+            lane, border_ahead = self._walk_between_borders(border_mask)
+            return Detection([], np.empty((0, 2)), None, None, None, None, lane, border_ahead)
+
+        yellow_line = _yellow_line(dashes)
+        whole_dashes = [dash for dash in dashes
+                        if not dash.is_cut and dash.near[0] <= config.LOOK_AHEAD_LIMIT]
+        next_dash = whole_dashes[0] if whole_dashes else dashes[0]
+        farthest = yellow_line[-1]
+        if np.linalg.norm(dashes[0].near) <= config.REACHED_DISTANCE:
+            lane, border_ahead = self._find_lane(_line_of_middles(dashes), border_mask), None
+        else:
+            lane, border_ahead = self._walk_between_borders(border_mask)
+        sees_beyond_limit = farthest[0] > config.LOOK_AHEAD_LIMIT
+        return Detection(
+            dashes, yellow_line, yellow_line[0], next_dash.near, next_dash.far,
+            farthest if sees_beyond_limit else None,
+            lane, border_ahead,
+        )
+
+    def _find_line_pixels(self, ground: np.ndarray) -> np.ndarray:
+        # An odd size keeps the result centered on the same pixel.
+        size = 2 * round(config.LINE_SURROUNDINGS * config.GROUND_PIXELS_PER_CM / 2) + 1
+        # Closing removes dark shapes narrower than the kernel, so it gives the
+        # color that the board would have without the lines.
+        board = cv2.morphologyEx(ground, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
+        # The brightest of blue, green and red is high on white and on pink
+        # boards, and low only on dark lines.
+        board_brightness = board.max(axis=2)
+        typical_brightness = np.percentile(board_brightness[self._view.is_visible],
+                                           config.BOARD_PERCENTILE)
+        is_dark = ground.max(axis=2) < board_brightness * config.LINE_DARKNESS
+        is_on_board = board_brightness > typical_brightness * config.BOARD_BRIGHTNESS
+        # Blue ink, such as a start line, absorbs less blue than red.
+        kept_light = ground / np.maximum(board, 1).astype(np.float32)
+        is_blue = kept_light[:, :, 0] - kept_light[:, :, 2] > config.BLUE_INK
+        return (is_dark & is_on_board & ~is_blue & self._view.is_visible).astype(np.uint8)
+
+    def _split_pieces(self, line_mask: np.ndarray):
+        """Sort the connected pieces into possible dashes and border lines."""
+        count, labels, stats = cv2.connectedComponentsWithStats(line_mask)[:3]
+        border_mask = np.zeros(line_mask.shape, bool)
+        candidates = []
+        for label in range(1, count):
+            left, top, width, height = stats[label, :4]
+            window = (slice(top, top + height), slice(left, left + width))
+            is_piece = labels[window] == label
+            size = math.hypot(width, height) / config.GROUND_PIXELS_PER_CM
+            if size >= config.DASH_LENGTH_MIN:
+                rows, columns = np.nonzero(is_piece)
+                points = self._view.to_ground(columns + left, rows + top)
+                is_cut = bool((is_piece & self._view.is_edge[window]).any())
+                dash = _as_dash(points, is_cut)
+                if dash is not None:
+                    candidates.append(dash)
+                elif size >= config.BORDER_LENGTH_MIN:
+                    border_mask[window] |= is_piece
+        return candidates, border_mask
+
+    def _join_dashes(self, candidates: list, border_mask: np.ndarray) -> list:
+        """The dashes of our lane, in driving order.
+
+        Every dash close to the car, on our side of the borders, is tried as the
+        first one. The chain with the best score wins.
+        """
+        best_chain, best_score = [], -math.inf
+        for index, candidate in enumerate(candidates):
+            for dash in (candidate, candidate.reversed()):
+                cost = _cost_to_continue(CAR_FRONT, STRAIGHT_AHEAD, dash,
+                                         config.FIRST_DASH_COST_MAX, config.FIRST_ANGLE_MAX)
+                if cost is not None and not self._crosses(CAR_FRONT, dash.near, border_mask):
+                    others = candidates[:index] + candidates[index + 1:]
+                    chain = self._continue_chain(dash, others, border_mask)
+                    score = _score(chain) - cost
+                    if score > best_score:
+                        best_chain, best_score = chain, score
+        return best_chain
+
+    def _continue_chain(self, first: Dash, others: list, border_mask: np.ndarray) -> list:
+        chain = [first]
+        remaining = list(others)
+        # Short dashes are drawn at odd angles, so the direction comes from the
+        # step between two dashes. Before the second dash it is only a guess.
+        direction = STRAIGHT_AHEAD
+        largest_cost, largest_angle = config.SECOND_DASH_COST_MAX, config.FIRST_ANGLE_MAX
+        while True:
+            last = chain[-1]
+            options = []
+            for index, candidate in enumerate(remaining):
+                for dash in (candidate, candidate.reversed()):
+                    cost = _cost_to_continue(last.far, direction, dash,
+                                             largest_cost, largest_angle)
+                    if (cost is not None
+                            and not dash.lies_across(_unit(dash.middle - last.middle))
+                            and not self._crosses(last.far, dash.near, border_mask)):
+                        options.append((cost, index, dash))
+            if not options:
+                return chain
+            index, dash = min(options, key=lambda option: option[0])[1:]
+            remaining.pop(index)
+            chain.append(dash)
+            direction = _unit(dash.middle - last.middle)
+            largest_cost, largest_angle = config.DASH_COST_MAX, config.CHAIN_ANGLE_MAX
+
+    def _crosses(self, start: np.ndarray, end: np.ndarray, border_mask: np.ndarray) -> bool:
+        """True if a border line lies between two points."""
+        parts = np.linspace(0, 1, 60)[:, np.newaxis]
+        return bool(self._view.values_at(border_mask, start + (end - start) * parts).any())
+
+    def _walk_between_borders(self, border_mask: np.ndarray):
+        """The lane without the help of dashes, and where a border blocks the way.
+
+        Starting at the car, each step goes to the center between the borders and
+        then a little further in the direction of the lane.
+        """
+        lane, position, direction = [], CAR_FRONT, STRAIGHT_AHEAD
+        for _step in range(round(config.LOOK_AHEAD_LIMIT / config.WALK_STEP)):
+            to_right = np.array([-direction[1], direction[0]])
+            place = _lane_point(self._first_border(position, -to_right, border_mask),
+                                self._first_border(position, to_right, border_mask),
+                                to_right, config.TYPICAL_LANE_WIDTH / 2)
+            if place is not None:
+                if lane:
+                    # The mean of both directions follows a bend without shaking.
+                    direction = _unit(direction + _unit(place.center - lane[-1].center))
+                lane.append(place)
+                position = place.center
+            next_position = position + direction * config.WALK_STEP
+            if self._crosses(position, next_position, border_mask):
+                return lane, next_position
+            position = next_position
+        return lane, None
+
+    def _find_lane(self, line: np.ndarray, border_mask: np.ndarray) -> list:
+        """Search for the borders to the left and to the right of a line."""
+        borders = []
+        for start, end in zip(line[:-1], line[1:]):
+            ahead = _unit(end - start)
+            to_right = np.array([-ahead[1], ahead[0]])
+            middle = (start + end) / 2
+            borders.append((self._first_border(middle, -to_right, border_mask),
+                            self._first_border(middle, to_right, border_mask), to_right))
+        widths = [np.linalg.norm(right - left) for left, right, to_right in borders
+                  if left is not None and right is not None]
+        half_width = (np.median(widths) if widths else config.TYPICAL_LANE_WIDTH) / 2
+        places = [_lane_point(left, right, to_right, half_width)
+                  for left, right, to_right in borders]
+        return [place for place in places if place is not None]
+
+    def _first_border(self, start, side, border_mask: np.ndarray) -> Optional[np.ndarray]:
+        distances = np.arange(0.0, config.BORDER_SEARCH_FAR, 0.1)
+        path = start + distances[:, np.newaxis] * side
+        hits = self._view.values_at(border_mask, path)
+        return path[np.argmax(hits)] if hits.any() else None
+
+
+def _as_dash(points: np.ndarray, is_cut: bool) -> Optional[Dash]:
+    """The two ends of a piece, or None if its shape does not fit a dash."""
+    from_middle = points - points.mean(axis=0)
+    # The longest direction of the piece is the main axis of its points.
+    axes = np.linalg.eigh(from_middle.T @ from_middle)[1]
+    along, across = from_middle @ axes[:, 1], from_middle @ axes[:, 0]
+    length = np.ptp(along)
+    if not config.DASH_LENGTH_MIN <= length <= config.DASH_LENGTH_MAX:
+        return None
+    if np.ptp(across) > config.DASH_WIDTH_MAX:
+        return None
+    margin = 0.2  # average the last 2 mm of each end
+    return Dash(points[along <= along.min() + margin].mean(axis=0),
+                points[along >= along.max() - margin].mean(axis=0), is_cut)
+
+
+def _lane_point(left, right, to_right: np.ndarray, half_width: float) -> Optional[LanePoint]:
+    """The lane between two borders. One border is enough if the width is known."""
+    if left is not None and right is not None:
+        return LanePoint((left + right) / 2, left, right)
+    if left is not None:
+        return LanePoint(left + to_right * half_width, left, None)
+    if right is not None:
+        return LanePoint(right - to_right * half_width, None, right)
+    return None
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    return vector / np.linalg.norm(vector)
+
+
+def _score(chain: list) -> float:
+    """High for a long chain that leads ahead."""
+    score = config.DASH_SCORE * min(len(chain), config.SCORED_DASHES_MAX)
+    first = chain[0]
+    if len(chain) > 1:
+        first_step = _unit(chain[1].middle - first.middle)
+        score -= config.SIDEWAYS_PENALTY * (1 - first_step @ STRAIGHT_AHEAD)
+    else:
+        first_step = _unit(first.middle - CAR_FRONT)
+    if first.lies_across(first_step):
+        score -= config.CROSSWISE_PENALTY
+    return score
+
+
+def _cost_to_continue(position, direction, dash: Dash, largest_cost: float,
+                      largest_angle: float) -> Optional[float]:
+    """How badly a dash continues a line, or None if it does not continue it.
+
+    The cost is the gap in cm, and it grows with the change of direction. So a
+    dash straight ahead may be farther away than a dash to the side.
+    """
+    gap = math.dist(dash.near, position)
+    # Checked first, because it rules out most dashes and this runs very often.
+    if gap > largest_cost or gap > math.dist(dash.far, position):
+        return None
+    alignment = _unit(dash.middle - position) @ direction  # cosine of the angle
+    cost = gap * (2 - alignment)
+    is_continuation = (cost <= largest_cost
+                       and alignment >= math.cos(math.radians(largest_angle)))
+    return cost if is_continuation else None
+
+
+def _line_of_middles(dashes: list) -> np.ndarray:
+    if len(dashes) == 1:
+        return np.array([dashes[0].near, dashes[0].far])
+    return np.array([dash.middle for dash in dashes])
+
+
+def _yellow_line(dashes: list) -> np.ndarray:
+    """A line through the dashes, continued back to the front of the car."""
+    points = [end for dash in dashes for end in (dash.near, dash.far)]
+    line = _line_of_middles(dashes)
+    first_direction = _unit(line[1] - line[0])
+    back_to_car = max(0.0, (points[0] - CAR_FRONT) @ first_direction)
+    return np.vstack([points[0] - first_direction * back_to_car] + points)

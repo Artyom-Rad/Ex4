@@ -1,0 +1,119 @@
+"""A deterministic closed loop: simulator, camera, detector and controller.
+
+There are no threads and no waiting. A fake clock moves from frame to frame, and
+each command is sent at the time the real pipeline would send it.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+import config
+from controller import Controller, DrivingState
+from detection import LineDetector
+from simulator import SimulatedCamera, Simulator
+
+PROCESSING_TIME = 0.02  # from the arrival of a frame to the command
+
+
+@dataclass(frozen=True)
+class Step:
+    """What happened with one frame."""
+
+    captured_at: float
+    effect_time: float  # when the command of this frame reaches the car
+    distance: float  # of the car along the track at the capture, not wrapped
+    state: DrivingState
+    speed: float
+    steering: float
+    remembered_distance: object  # to the next remembered turn, or None
+    left_lane_count: int
+
+
+class ClosedLoop:
+    def __init__(self, track, start_distance=0.0, turn_speed=config.TURN_SPEED,
+                 straight_speed=config.STRAIGHT_SPEED, change_image=None):
+        """change_image(loop, image) can replace the picture that the detector gets."""
+        self.now = 0.0
+        self.track = track
+        self.simulator = Simulator(track, start_distance, clock=lambda: self.now)
+        self.controller = Controller(turn_speed, straight_speed)
+        self.distance = start_distance
+        self.steps = []
+        self._camera = SimulatedCamera(track)
+        self._detector = LineDetector()
+        self._change_image = change_image
+        self._frame_number = 0
+
+    def step(self) -> Step:
+        captured_at = self._frame_number / config.FRAME_RATE
+        self._frame_number += 1
+        self.now = captured_at
+        self.simulator.advance_to(captured_at)
+        self._follow_distance()
+
+        image = self._camera.render(self.simulator.state)
+        if self._change_image is not None:
+            image = self._change_image(self, image)
+        decided_at = captured_at + config.VIDEO_DELAY + PROCESSING_TIME
+        command = self.controller.decide(self._detector.detect(image), captured_at, decided_at)
+        self.now = decided_at
+        self.simulator.send(command)
+
+        self.steps.append(Step(
+            captured_at, decided_at + config.COMMAND_DELAY, self.distance,
+            self.controller.state, command.speed, command.steering,
+            self.controller.lap_tracker.distance_to_remembered_turn(),
+            self.simulator.left_lane_count))
+        return self.steps[-1]
+
+    def run_until(self, is_done, time_limit):
+        """Drive until is_done(loop) is true or the simulated time is over."""
+        while not is_done(self) and self._frame_number < time_limit * config.FRAME_RATE:
+            self.step()
+        return self
+
+    def run_to_distance(self, distance, time_limit):
+        return self.run_until(lambda loop: loop.distance >= distance, time_limit)
+
+    def _follow_distance(self):
+        position = (self.simulator.state.position_x, self.simulator.state.position_y)
+        lap = self.track.lap_length
+        change = self.track.distance_of(position) - self.distance
+        self.distance += float(np.mod(change + lap / 2, lap) - lap / 2)
+
+
+def gray_picture(image):
+    """A picture without any line."""
+    return np.full_like(image, 200)
+
+
+TURN_WINDOW = 6.0  # cm over which the direction of the track is compared
+TURN_CHANGE = 15.0  # degrees over the window that make a turn
+TURN_TOTAL = 30.0  # smaller turns are only wiggles of the drawing
+
+
+def true_turns(track):
+    """(start distance, end distance, degrees) of each turn, from the geometry.
+
+    Degrees are positive to the right. No turn of the boards crosses distance zero.
+    """
+    distances = np.arange(0.0, track.lap_length, 1.0)
+    headings = np.degrees(np.unwrap([track.heading_at(distance) for distance in distances]))
+    half = int(TURN_WINDOW / 2)
+    change = np.zeros(len(distances))
+    change[half:-half] = headings[2 * half:] - headings[:-2 * half]
+    side = np.where(np.abs(change) >= TURN_CHANGE, np.sign(change), 0)
+    edges = np.flatnonzero(np.diff(side)) + 1
+    turns = []
+    for first, after in zip(edges[:-1], edges[1:]):
+        degrees = headings[after] - headings[first]
+        if side[first] == 0:
+            continue
+        start, end = float(distances[first]), float(distances[after])
+        # A short straight spot inside a turn does not make two turns of it.
+        if turns and start - turns[-1][1] < TURN_WINDOW and degrees * turns[-1][2] > 0:
+            start = turns[-1][0]
+            degrees += turns.pop()[2]
+        turns.append((start, end, float(degrees)))
+    return [turn for turn in turns if abs(turn[2]) >= TURN_TOTAL]
