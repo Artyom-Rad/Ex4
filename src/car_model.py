@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 
 import numpy as np
 
 import config
+from camera_motion import MeasuredMotion
 from commands import (STOP, Command, degrees_from_steering, largest_wheel_degrees,
                       speed_kept_in_turn, tightest_radius)
 
@@ -81,11 +82,15 @@ def turn_per_cm(steering: float, speed: float) -> float:
     return grip * math.tan(angle) / config.WHEELBASE
 
 
-def move_car(state: CarState, command: Command, duration: float) -> CarState:
-    """State of the car after driving with one command for a short time."""
+def move_car(state: CarState, command: Command, duration: float,
+             speed_factor: float = 1.0) -> CarState:
+    """State of the car after driving with one command for a short time.
+
+    speed_factor says how much faster the car is than the measured speeds in the config.
+    """
     angle = wheel_angle(command.steering)
     share = angle / math.radians(largest_wheel_degrees(angle < 0))
-    target_speed = real_speed(command.speed) * float(speed_kept_in_turn(share))
+    target_speed = speed_factor * real_speed(command.speed) * float(speed_kept_in_turn(share))
     speed = float(next_speed(state.speed, target_speed, duration))
     turn = turn_per_cm(command.steering, speed) * speed * duration
     middle_heading = state.heading + turn / 2
@@ -97,39 +102,94 @@ def move_car(state: CarState, command: Command, duration: float) -> CarState:
     )
 
 
-class MotionEstimate:
-    """Estimates the movement of the car from the commands that were sent to it.
+def _state_between(first: CarState, second: CarState, share: float) -> CarState:
+    """share is 0 at the first state and 1 at the second."""
+    return CarState(*(start + (end - start) * share
+                      for start, end in zip(astuple(first), astuple(second))))
 
-    The car reports nothing back, so small errors add up. That is good enough for
-    the short time between taking a frame and reacting to it.
+
+class MotionEstimate:
+    """Estimates the movement of the car from its commands and from its camera.
+
+    The commands tell at once what the car will do, but not exactly. The camera tells
+    what the car really did, but only after the video delay. So a measured movement
+    replaces the estimated one, and the commands sent since then are applied again.
     """
 
     def __init__(self):
         self.state = CarState(0.0, 0.0, 0.0)
+        # The real speed compared with the speed that belongs to the command.
+        self.speed_factor = 1.0
         self._time = None
-        self._command = STOP
-        self._waiting = deque()  # commands that have not reached the car yet
+        self._commands = deque([(-math.inf, STOP)])  # time of arrival at the car, command
         self._history = deque(maxlen=config.MOTION_HISTORY_LENGTH)
 
     def add_command(self, sent_at: float, command: Command) -> None:
-        self._waiting.append((sent_at + config.COMMAND_DELAY, command))
+        self._commands.append((sent_at + config.COMMAND_DELAY, command))
 
     def advance_to(self, end_time: float) -> CarState:
         """The estimated state at a time that is not before the last call."""
         if self._time is None:
             self._time = end_time
         while self._time < end_time:
-            while self._waiting and self._waiting[0][0] <= self._time:
-                self._command = self._waiting.popleft()[1]
             step = min(config.SIMULATION_STEP, end_time - self._time)
-            self.state = move_car(self.state, self._command, step)
+            self.state = move_car(self.state, self._command_at(self._time), step,
+                                  self.speed_factor)
             self._time += step
             self._history.append((self._time, self.state))
+        self._forget_old_commands()
         return self.state
 
     def state_at(self, past_time: float) -> CarState:
         """The estimated state at an earlier time, or the oldest one still known."""
+        later = None
         for moment, state in reversed(self._history):
             if moment <= past_time:
-                return state
+                if later is None or moment == past_time:
+                    return state
+                return _state_between(state, later[1],
+                                      (past_time - moment) / (later[0] - moment))
+            later = moment, state
         return self._history[0][1] if self._history else self.state
+
+    def correct(self, measured: MeasuredMotion) -> None:
+        """Use a movement that the camera has measured, and estimate again from there."""
+        if not self._history or measured.start_time < self._history[0][0]:
+            return
+        present = self._time
+        before, estimated = self.state_at(measured.start_time), self.state_at(measured.end_time)
+        speed = estimated.speed
+        if measured.speed is not None:
+            speed = self._corrected_speed(estimated.speed, measured)
+        distance = (before.speed + speed) / 2 * (measured.end_time - measured.start_time)
+        direction = before.heading + measured.turn / 2
+        self.state = CarState(before.position_x + distance * math.cos(direction),
+                              before.position_y + distance * math.sin(direction),
+                              before.heading + measured.turn, speed)
+        while self._history and self._history[-1][0] > measured.start_time:
+            self._history.pop()
+        self._history.append((measured.start_time, before))
+        self._history.append((measured.end_time, self.state))
+        self._time = measured.end_time
+        self.advance_to(present)
+
+    def _corrected_speed(self, estimated_speed: float, measured: MeasuredMotion) -> float:
+        """Go a part of the way to the measured speed, because one measurement is noisy."""
+        # Compared at the time of the measurement, because the car may be speeding up.
+        speed_then = self.state_at(measured.speed_time).speed
+        error = measured.speed - speed_then
+        if speed_then > config.SPEED_FACTOR_FROM:
+            factor = self.speed_factor * (1 + config.SPEED_FACTOR_GAIN * error / speed_then)
+            self.speed_factor = min(max(factor, config.SPEED_FACTOR_MIN), config.SPEED_FACTOR_MAX)
+        return max(0.0, estimated_speed + config.SPEED_GAIN * error)
+
+    def _command_at(self, moment: float) -> Command:
+        """The command that the car was following at a time."""
+        return next(command for arrival, command in reversed(self._commands)
+                    if arrival <= moment)
+
+    def _forget_old_commands(self) -> None:
+        """Keep the commands that are still needed for estimating again."""
+        oldest_time = self._history[0][0] if self._history else self._time
+        while len(self._commands) > 1 and self._commands[1][0] <= oldest_time:
+            self._commands.popleft()

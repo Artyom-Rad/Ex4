@@ -6,10 +6,13 @@ import pytest
 import config
 from track import TRACKS_FOLDER, available_tracks, load_track
 
-BOARDS = ["1", "2", "4"]
+BOARDS = ["1", "2", "4", "white"]
 BOARD_2_WIDTHS = [15, 12, 16.5, 11.2, 12.5, 12, 14.5, 15, 14, 11.5]
+WHITE_WIDTHS = [18.5, 11.4, 17.4, 22.5, 10.9, 22.5]
+WHITE_TURNS = [210, -55, 210]
 # Degrees of each swing of the heading in one lap: positive is a right turn.
-PICTURE_TURNS = [270, -180, 270]
+PICTURE_TURNS = {"1": [270, -180, 270], "2": [270, -180, 270], "4": [270, -180, 270],
+                 "white": WHITE_TURNS}
 
 
 @pytest.fixture(scope="module", params=BOARDS)
@@ -17,9 +20,9 @@ def track(request):
     return load_track(request.param)
 
 
-def read_measured_widths():
-    """The measurements of board 2, kept in its geometry file."""
-    text = (TRACKS_FOLDER / "board_2.json").read_text(encoding="utf-8")
+def read_measured_widths(name="2"):
+    """The written measurements of a board, kept in its geometry file."""
+    text = (TRACKS_FOLDER / f"board_{name}.json").read_text(encoding="utf-8")
     return json.loads(text)["measured_widths"]
 
 
@@ -71,8 +74,8 @@ def test_lines_are_closed_clockwise_and_on_the_board(track, line_name):
     # The y axis points down, so a positive area is clockwise on the picture.
     assert signed_area(line) > 0
     assert line.min() >= 0
-    assert line[:, 0].max() <= config.BOARD_LENGTH
-    assert line[:, 1].max() <= config.BOARD_WIDTH
+    assert line[:, 0].max() <= track.length
+    assert line[:, 1].max() <= track.width
 
 
 def test_turns_follow_the_picture(track):
@@ -80,8 +83,8 @@ def test_turns_follow_the_picture(track):
     headings = np.degrees(np.unwrap([track.heading_at(distance) for distance in distances]))
     assert headings[-1] - headings[0] == pytest.approx(360, abs=10)
     swings = heading_swings(headings, reversal=45)
-    assert len(swings) == len(PICTURE_TURNS), swings
-    assert swings == pytest.approx(PICTURE_TURNS, abs=30)
+    assert len(swings) == len(PICTURE_TURNS[track.name]), swings
+    assert swings == pytest.approx(PICTURE_TURNS[track.name], abs=30)
 
 
 def test_lap_starts_on_the_top_straight_driving_along_x(track):
@@ -115,6 +118,17 @@ def test_board_2_measured_points_lie_on_the_borders():
     for measured in read_measured_widths():
         assert distance_to_line(np.array(measured["inner"]), board.inner_border) < 0.05
         assert distance_to_line(np.array(measured["outer"]), board.outer_border) < 0.05
+
+
+def test_white_board_has_the_measured_size_and_the_written_widths():
+    """Traced from the picture alone, so the written widths confirm the size of 60 x 160."""
+    board = load_track("white")
+    assert (board.length, board.width) == (160, 60)
+    measured_widths = read_measured_widths("white")
+    assert [measured["width"] for measured in measured_widths] == WHITE_WIDTHS
+    for measured in measured_widths:
+        between_centers = np.linalg.norm(np.subtract(measured["outer"], measured["inner"]))
+        assert between_centers - config.LINE_WIDTH == pytest.approx(measured["width"], abs=0.5)
 
 
 @pytest.mark.parametrize("name", ["1", "4"])
@@ -153,7 +167,7 @@ def test_contains(track):
 
 def test_draw(track):
     picture = track.draw()
-    assert picture.shape == (1400, 2000, 3)
+    assert picture.shape == (track.width * 20, track.length * 20, 3)
     assert tuple(picture[0, 0]) == config.BOARD_COLORS[track.board_color]
     for line in (track.inner_border, track.outer_border):
         column, row = np.round(line[0] * config.BOARD_PIXELS_PER_CM).astype(int)

@@ -53,6 +53,19 @@ class CameraModel:
 
         Rays that reach the ground beyond the view distance count as none.
         """
+        forward, ray_right, down = self._rays_of_pixels(image_width, image_height)
+        no_ground = down <= self.height / view_distance
+        ray_length = self.height / np.where(no_ground, 1.0, down)
+        return self.forward + forward * ray_length, ray_right * ray_length, no_ground
+
+    def directions_of_pixels(self, image_width: int, image_height: int) -> tuple:
+        """For each pixel the angle to the right and up from the horizon, in degrees."""
+        forward, right, down = self._rays_of_pixels(image_width, image_height)
+        return (np.degrees(np.arctan2(right, forward)),
+                np.degrees(np.arctan2(-down, np.hypot(forward, right))))
+
+    def _rays_of_pixels(self, image_width: int, image_height: int) -> tuple:
+        """The direction (forward, right, down) of each pixel, along the ground."""
         columns, rows = np.meshgrid(np.arange(image_width), np.arange(image_height))
         from_center_x = columns - (image_width - 1) / 2
         from_center_y = rows - (image_height - 1) / 2
@@ -66,10 +79,20 @@ class CameraModel:
         pitch = math.radians(self.pitch)
         forward = ray_ahead * math.cos(pitch) + ray_down * math.sin(pitch)
         down = ray_down * math.cos(pitch) - ray_ahead * math.sin(pitch)
+        return forward, ray_right, down
 
-        no_ground = down <= self.height / view_distance
-        ray_length = self.height / np.where(no_ground, 1.0, down)
-        return self.forward + forward * ray_length, ray_right * ray_length, no_ground
+    def pixels_of_directions(self, sideways, up, image_width: int,
+                             image_height: int) -> np.ndarray:
+        """Pixels (column, row) that look in the given directions.
+
+        Both are in degrees. sideways is positive to the right, up is seen from the horizon.
+        """
+        sideways, up, pitch = np.radians(sideways), np.radians(up), math.radians(self.pitch)
+        level = np.cos(up) * np.cos(sideways)
+        ahead = level * math.cos(pitch) + np.sin(up) * math.sin(pitch)
+        down = level * math.sin(pitch) - np.sin(up) * math.cos(pitch)
+        return self._pixels_of_rays(ahead, np.cos(up) * np.sin(sideways), down,
+                                    image_width, image_height)
 
     def pixels_of_ground(self, points, image_width: int, image_height: int) -> np.ndarray:
         """Pixels (column, row) that show ground points in front of the lens."""
@@ -78,6 +101,10 @@ class CameraModel:
         pitch = math.radians(self.pitch)
         ahead = forward * math.cos(pitch) - self.height * math.sin(pitch)
         down = self.height * math.cos(pitch) + forward * math.sin(pitch)
+        return self._pixels_of_rays(ahead, right, down, image_width, image_height)
+
+    def _pixels_of_rays(self, ahead, right, down, image_width: int,
+                        image_height: int) -> np.ndarray:
         from_axis = np.maximum(np.hypot(right, down), SMALLEST_RADIUS)
         radius = self._radius_of_angle(np.degrees(np.arctan2(from_axis, ahead)), image_width)
         return np.column_stack([

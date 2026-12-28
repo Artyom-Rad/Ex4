@@ -19,11 +19,15 @@ WHEELBASE = 4.0
 FRONT_TRACK_WIDTH = 3.0
 REAR_TRACK_WIDTH = 3.2
 
-# Measured: (speed command, real speed in cm per second). The real speed does not grow
-# evenly with the command. These are speeds on a straight. 20 was filmed next to a ruler, and
-# the last three were timed over 1 m. 60 is only the mean of two turns with the old steering
-# bytes, so on a straight it is faster. Between 0 and 20 nothing was measured.
-REAL_SPEEDS = ((0.0, 0.0), (20.0, 30.0), (60.0, 73.0), (95.3, 90.0), (98.4, 94.0), (100.0, 95.0))
+# Measured: (speed command, real speed in cm per second), on a straight. The real speed does
+# not grow evenly with the command. 20 comes from a drive on board #1 that was filmed from
+# above. The last three were timed over 1 m. 60 is only the mean of two turns with the old
+# steering bytes, so on a straight it is faster.
+# 15 comes from two more filmed drives. The motor almost stalls there, and in turns the
+# car fell to 10 to 15 cm per second. So 15 is no speed to race with.
+# The camera corrects these values while driving, see camera_motion.py.
+REAL_SPEEDS = ((0.0, 0.0), (15.0, 17.0), (20.0, 33.0), (60.0, 73.0), (95.3, 90.0),
+               (98.4, 94.0), (100.0, 95.0))
 # Measured with full steering: (real speed, radius to the middle of the car). Exact to
 # about 0.5 cm at speed 20 and 1 cm at speed 60.
 # Turns get wider at higher speed. To the right at 70 cm per second the radius grew from
@@ -31,10 +35,11 @@ REAL_SPEEDS = ((0.0, 0.0), (20.0, 30.0), (60.0, 73.0), (95.3, 90.0), (98.4, 94.0
 # TEMPORARY: the second value of each side was measured with the old bytes 0x40 and 0xC0.
 TURNING_RADII_LEFT = ((26.0, 16.0), (76.0, 22.5))
 TURNING_RADII_RIGHT = ((21.0, 11.5), (70.0, 17.0))
-# Measured at speed command 20: full steering slows the car from 30 to 26 cm per second in a
-# left turn, and to 21 in a right turn.
-FULL_TURN_SPEED_LEFT = 26.0 / 30.0
-FULL_TURN_SPEED_RIGHT = 21.0 / 30.0
+# From the same drive: full steering slows the car from 33 to 31.6 cm per second in a left
+# turn, and to 30 in a right turn. In full circles it was slower (26 and 21), but the turns of
+# the boards are too short for that.
+FULL_TURN_SPEED_LEFT = 0.96
+FULL_TURN_SPEED_RIGHT = 0.91
 # Time to close 63% of a speed difference. Filmed from above, twice each start, one stop.
 SPEED_UP_TIME = 0.33
 SLOW_DOWN_TIME = 0.07
@@ -74,6 +79,10 @@ START_LINE_COLOR = (120, 50, 50)
 START_LINE_WIDTH = 0.7     # the hand-drawn chequered strip on board 1
 FLOOR_COLOR = (105, 110, 115)
 WALL_COLOR = (170, 185, 190)
+ROOM_DISTANCE = 250.0       # from the middle of the board to the walls
+ROOM_BOX_COUNT = 150        # furniture and pictures on the walls
+ROOM_CONTRAST = 35.0        # standard deviation of their colors, in gray levels
+ROOM_PICTURE_PIXELS_PER_DEGREE = 6.0  # a little more than CAMERA_PIXELS_PER_DEGREE
 IMAGE_NOISE = 3.0           # TEMPORARY, standard deviation, in gray levels
 NOISE_SEED = 1
 SIMULATION_STEP = 0.01
@@ -144,8 +153,8 @@ LOOK_AHEAD_LIMIT = 25.0     # up to here a dash may be used for steering
 
 # --- Local map ----------------------------------------------------------------
 MAP_MEMORY = 1.8            # how long a line is remembered after it was seen
-# The car in a recorded video does not follow our commands, so the estimated motion is wrong
-# there, and older lines would be put in the wrong place.
+# The car in a recorded video does not follow our commands, so the estimated speed is often
+# wrong there, and older lines would be put in the wrong place.
 RECORDED_VIDEO_MEMORY = 0.0
 MAP_POINT_STEP = 3          # every third border pixel is enough
 MAP_JOIN_DISTANCE = 2.5     # new points that end closer to the old line continue on it
@@ -179,23 +188,58 @@ PLAN_CHANGE_WEIGHT = 0.25   # for changing the steering, against shaking
 # The real car never gets more than SPEED_LIMIT. Raise it only after a clean lap.
 SPEED_LIMIT = 20.0
 # Tuned in the simulator with the measured car.
-STRAIGHT_SPEED = 40.0
+STRAIGHT_SPEED = 20.0       # faster gives no more laps, because the car speeds up slowly
 TURN_SPEED = 20.0           # default, the operator can change it for each run
 TURN_ANGLE = 25.0           # the line ahead bends more than this in a turn, degrees
 STRAIGHT_FRAMES_MIN = 3     # frames in a row that must look straight before speeding up
 BRAKING_DISTANCE = 35.0     # slow down when a frame shows a turn closer than this
 
+# --- Motion measured from the camera ------------------------------------------
+# The part of the room that is compared between two frames, in degrees from straight
+# ahead and from the horizon.
+ROOM_VIEW_SIDE = 48.0
+ROOM_VIEW_TOP = 29.0
+ROOM_VIEW_BOTTOM = 2.0
+ROOM_PIXELS_PER_DEGREE = 2.5  # about as in a frame of DETECTION_WIDTH
+ROOM_BLUR_FINE = 0.75       # smaller details than this are noise, in pixels
+ROOM_BLUR_COARSE = 6.0      # larger ones than this are light and shadow
+ROOM_WEAK_FREQUENCY = 0.01  # part of the mean strength of the frequencies
+ROOM_RESPONSE_MIN = 0.3     # 1 is a perfect match
+TURN_RATE_MAX = 400.0       # a faster turn is a wrong match, degrees per second
+MOTION_TIME_MIN = 0.12      # the speed is measured over about this time
+MOTION_TIME_MAX = 0.4       # after more time too few of the lines are still visible
+MOTION_DISTANCE_MAX = 11.0  # largest distance that is tried, in cm
+MOTION_DISTANCE_STEP = 0.25
+MOTION_POINT_STEP = 2       # every second line pixel is enough
+MOTION_POINTS_MIN = 25
+MOTION_VIEW_NEAR = 9.0      # lines are compared in this area, in cm,
+MOTION_VIEW_FAR = 28.0
+MOTION_VIEW_SLOPE = 1.2     # which gets wider by this much with the distance
+MOTION_VIEW_MARGIN = 10.0
+MOTION_ERROR_MAX = 1.5      # a point farther from every line than this has no match, in cm
+MOTION_COST_MAX = 0.45      # a worse mean error than this is no match, in cm
+MOTION_RANGE_RESERVE = 1.0  # the expected distance must be this far inside the range
+MOTION_ERROR_CHANGE_MIN = 0.7  # a point whose error changes less than this tells nothing
+MOTION_CONTRAST_MIN = 0.25  # how much better the best distance must fit than the others
+MOTION_SURPRISE_COST = 0.04  # for each cm away from the expected distance
+
 # --- Estimated motion ---------------------------------------------------------
-MOTION_HISTORY_LENGTH = 200  # steps of SIMULATION_STEP, so 2 seconds
+MOTION_HISTORY_LENGTH = 200  # steps of SIMULATION_STEP or longer, so at least 2 seconds
+SPEED_GAIN = 0.2            # part of a measured speed error that is corrected at once
+SPEED_FACTOR_GAIN = 0.05    # part that is remembered as a faster or slower car
+SPEED_FACTOR_MIN = 0.4
+SPEED_FACTOR_MAX = 1.6
+SPEED_FACTOR_FROM = 8.0     # cm per second, a slower car is only starting or stopping
 
 # --- Turns and laps, found from the estimated motion --------------------------
-TURN_WINDOW = 6.0           # the direction is compared over this distance, in cm
+TURN_WINDOW = 8.0           # the direction is compared over this distance, in cm. A wide
+                            # turn is driven in short pieces, and 6 lost some of them.
 TURN_WINDOW_DEGREES = 15.0  # a larger change over the window is a turn
 TURN_DEGREES_MIN = 30.0     # smaller turns are only corrections
 LAP_DEGREES = 300.0         # a lap is 360, with room for errors of the estimate
 
 # --- Lost line ----------------------------------------------------------------
-# The times fit a turn speed of about 24 cm per second.
+# Tested in the simulator in the half turn of board 2, at turn speed 20.
 TURNING_WINDOW = 0.25       # the car is turning if its direction changed in this time
 TURNING_DEGREES = 12.0      # by more than this. A full turn gives 20 to 30 degrees.
 FINISH_TURN_TIME = 1.0      # longest time to finish a turn without the dashed line

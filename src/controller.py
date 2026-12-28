@@ -20,6 +20,7 @@ from enum import Enum
 import numpy as np
 
 import config
+from camera_motion import CameraMotion
 from car_model import CarState, MotionEstimate
 from commands import STOP, Command
 from detection import Detection
@@ -44,6 +45,7 @@ class Controller:
         self._turn_speed = turn_speed
         self._straight_speed = straight_speed
         self._motion = MotionEstimate()
+        self._camera_motion = CameraMotion()
         self._steering = config.STEERING_CENTER
         self._map = LocalMap(map_memory)
         self._planner = Planner()
@@ -58,7 +60,9 @@ class Controller:
         """The command for a frame that was taken at one time and is handled now."""
         self._add_stop_after_gap(now)
         self._last_time, self._last_captured_at = now, captured_at
-        self.lap_tracker.update(now, self._motion.advance_to(now))
+        self._motion.advance_to(now)
+        self._correct_motion(detection, captured_at)
+        self.lap_tracker.update(now, self._motion.state_at(now))
         seen_from = self._motion.state_at(captured_at)
         drive_from = self._motion.advance_to(now + config.COMMAND_DELAY)
 
@@ -74,10 +78,18 @@ class Controller:
         speed = self._choose_speed(detection)
         # A stopping car keeps its steering, so that it does not roll out of a turn.
         if self.state is not DrivingState.STOPPED:
-            self._steering = self._planner.plan(self._map, drive_from, speed)
+            self._steering = self._planner.plan(self._map, drive_from, speed,
+                                                self._motion.speed_factor)
         command = Command(self._steering, speed)
         self._motion.add_command(now, command)
         return command
+
+    def _correct_motion(self, detection: Detection, captured_at: float) -> None:
+        """Replace the estimated movement up to this frame by what the camera saw."""
+        measured = self._camera_motion.add(detection.room, detection.motion_points,
+                                           captured_at, self._motion.state_at(captured_at).speed)
+        if measured is not None:
+            self._motion.correct(measured)
 
     def _add_stop_after_gap(self, now: float) -> None:
         """The pipeline stops the car when the newest frame gets too old."""

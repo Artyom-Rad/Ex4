@@ -11,7 +11,7 @@ All points are (forward, right) in centimeters from the middle of the rear axle.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import cv2
@@ -19,6 +19,7 @@ import numpy as np
 
 import config
 from camera_model import CameraModel
+from camera_motion import RoomView, points_for_motion
 
 CAR_FRONT = np.array([config.WHEELBASE / 2 + config.CAR_LENGTH / 2, 0.0])
 STRAIGHT_AHEAD = np.array([1.0, 0.0])
@@ -67,6 +68,9 @@ class Detection:
     border_ahead: Optional[np.ndarray]  # where a border blocks the way to the line
     # Every border pixel that was seen, as ground points.
     border_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
+    # For measuring the motion: line pixels close to the car, and the room above the horizon.
+    motion_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
+    room: Optional[np.ndarray] = None
 
     @property
     def sees_dashed_line(self) -> bool:
@@ -108,9 +112,7 @@ class GroundView:
         self.is_edge = cv2.dilate(outside, np.ones((3, 3), np.uint8)) == 1
 
     def look(self, frame_image: np.ndarray) -> np.ndarray:
-        size = (config.DETECTION_WIDTH, config.DETECTION_HEIGHT)
-        if frame_image.shape[1::-1] != size:
-            frame_image = cv2.resize(frame_image, size, interpolation=cv2.INTER_AREA)
+        """The ground from above, from a frame of detection size."""
         return cv2.remap(frame_image, self._frame_columns, self._frame_rows, cv2.INTER_LINEAR)
 
     def to_ground(self, columns, rows) -> np.ndarray:
@@ -135,9 +137,19 @@ class GroundView:
 class LineDetector:
     def __init__(self, camera_model: CameraModel = CameraModel()):
         self._view = GroundView(camera_model)
+        self._room_view = RoomView(camera_model)
 
     def detect(self, frame_image: np.ndarray) -> Detection:
+        size = (config.DETECTION_WIDTH, config.DETECTION_HEIGHT)
+        if frame_image.shape[1::-1] != size:
+            frame_image = cv2.resize(frame_image, size, interpolation=cv2.INTER_AREA)
         line_mask = self._find_line_pixels(self._view.look(frame_image))
+        rows, columns = np.nonzero(line_mask)
+        return replace(self._find_track(line_mask),
+                       motion_points=points_for_motion(self._view.to_ground(columns, rows)),
+                       room=self._room_view.look(frame_image))
+
+    def _find_track(self, line_mask: np.ndarray) -> Detection:
         candidates, border_mask = self._split_pieces(line_mask)
         dashes = self._join_dashes(candidates, border_mask)
         rows, columns = np.nonzero(border_mask)

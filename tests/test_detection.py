@@ -14,7 +14,7 @@ from car_model import CarState
 from simulator import SimulatedCamera
 from track import TRACKS_FOLDER, Track, load_track
 
-BOARDS = ["1", "2", "4"]  # board 1 is white, boards 2 and 4 are pink
+BOARDS = ["1", "2", "4", "white"]  # boards 1 and white are white, boards 2 and 4 are pink
 POSE_COUNT = 60
 POSE_SEED = 7
 SIDE_OFFSET = 1.5
@@ -163,7 +163,8 @@ def picture_of_lines(borders=(), dashes=()):
     for start, end in (*borders, *dashes):
         ends = [tuple(int(value * scale) for value in point) for point in (start, end)]
         cv2.line(board, *ends, config.LINE_COLOR, int(config.LINE_WIDTH * scale))
-    camera = SimulatedCamera(SimpleNamespace(draw=lambda: board))
+    camera = SimulatedCamera(SimpleNamespace(
+        draw=lambda: board, length=config.BOARD_LENGTH, width=config.BOARD_WIDTH))
     return camera.render(CarState(20.0, 35.0, 0.0))
 
 
@@ -189,7 +190,8 @@ def test_empty_board_has_no_lines(detector, color, position_x, position_y, headi
     size = (int(config.BOARD_WIDTH * config.BOARD_PIXELS_PER_CM),
             int(config.BOARD_LENGTH * config.BOARD_PIXELS_PER_CM), 3)
     empty_board = SimpleNamespace(
-        draw=lambda: np.full(size, config.BOARD_COLORS[color], np.uint8))
+        draw=lambda: np.full(size, config.BOARD_COLORS[color], np.uint8),
+        length=config.BOARD_LENGTH, width=config.BOARD_WIDTH)
     image = SimulatedCamera(empty_board).render(CarState(position_x, position_y, heading))
     detection = detector.detect(image)
     assert not detection.sees_dashed_line

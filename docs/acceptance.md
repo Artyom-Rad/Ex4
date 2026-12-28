@@ -1,8 +1,9 @@
 # Acceptance
 
 Result for every assignment item and every requirement, as of step 6. Updated
-after the car was measured. Driving forward and steering were tested on the real car, but
-**it has not driven by itself yet.** The simulator uses the measured delays and speeds.
+after the first drives of the real car by itself: one full lap on board #1 and then off the
+track, and the long white board. **The motion measured by the camera has not driven the real
+car yet.** It was checked on the recordings of four drives.
 
 | Result | Meaning |
 |---|---|
@@ -18,7 +19,7 @@ after the car was measured. Driving forward and steering were tested on the real
 | 2 | Repository, problem and scope | Pass | README.md, and the repository on GitHub |
 | 3 | SRS | Pass | Updated with the measurements of the car |
 | 4 | Review of related simulations | Pass | docs/simulation-review.md |
-| 5 | Simulation close to the real car | Partly | Built for boards #1, 2 and 4. The board without a number waits for its size. |
+| 5 | Simulation close to the real car | Pass | All four boards are built, with the measured speeds, delays and acceleration |
 | 6 | Control loop in the simulation | Partly | The planner drives all three boards, see FR-008. |
 | 7 | Overlay with lane center, wheel and speed | Pass | On the simulator and on recorded videos |
 | 8 | Training mechanism and benchmark | Pass | docs/training-mechanism.md defines the mechanism. It is not built, by decision. |
@@ -38,7 +39,7 @@ after the car was measured. Driving forward and steering were tested on the real
 | FR-005 | Manual driving | Partly | Every key gives the right packet. The effect on the car is open. |
 | FR-006 | Screenshot | Pass | Saved in `output/` instead of `assets/`, by the user's decision |
 | FR-007 | Autonomous driving | Simulator | No manual command exists in this mode |
-| FR-008 | Staying on the track | Simulator | With the measured speeds and delays the car drives 4.8 to 5 laps in 60 seconds at speed 20. In the narrowest turn up to two wheels cross the line for up to one second, and the car comes back by itself. Fourth board open. |
+| FR-008 | Staying on the track | Partly | In the simulator, at speed 20, the car drives 5.9 to 6.4 laps in 60 seconds. On boards 2 and 4 up to two wheels cross the line for up to 0.9 seconds, and on the long white board none. In the left half turn of board #1 all four wheels leave the lane for about one second. This also happens with perfect knowledge of the board, because the turn is narrower than the turning radius of the car. The car comes back by itself. |
 | FR-009 | Lines and board color | Partly | All simulator test frames with a whole dash in view. By eye 58 of 60 real frames of the white board. No real video of a pink board. |
 | FR-010 | Color rules | Pass | Documented in `src/config.py` |
 | FR-011 | Dash sizes | Pass | 1 cm, 7 cm and curved dash |
@@ -48,7 +49,7 @@ after the car was measured. Driving forward and steering were tested on the real
 | FR-015 | Recovery by the border lines | Simulator | On a straight without dashes. A whole board without any dash is not driven to the end. |
 | FR-016 | Finishing a turn without the line | Simulator | Covered dashes in the half turn, and 0.4 seconds without a picture |
 | FR-017 | Laps in one minute | Simulator | On the real car the count is an estimate. The phone video decides. |
-| FR-018 | Changing speed | Partly | Slower before turns. Straights up to about 40 cm between two turns are driven at turn speed, so the speed does not drop there. |
+| FR-018 | Changing speed | Partly | Slower before turns if the straight speed is higher. Both are 20 by default, because the car almost stalls at 15. Straights up to about 40 cm between two turns are driven at turn speed, so the speed does not drop there. |
 | FR-019 | Turn speed setting | Pass | `--turn-speed` |
 | FR-020 | Track memory | Simulator | `turns.csv` shows its use from lap 2 |
 | FR-021 | Yellow line | Pass | At most 1.5 cm from the dashed line in the simulator |
@@ -67,7 +68,7 @@ after the car was measured. Driving forward and steering were tested on the real
 | FR-034 | Turns file | Pass | One row for each turn |
 | FR-035 | Run recording | Pass | Equal number of frames. Frames wider than 1280 are shrunk. |
 | FR-036 | Simulated car and track | Partly | Sizes as in the document. Speed, radii, camera, delays and acceleration are measured. No sliding or flipping. |
-| FR-037 | Tracks from the pictures | Partly | Three of four boards. Board 2 has the written lane widths. The road signs are not drawn. |
+| FR-037 | Tracks from the pictures | Partly | All four boards. Boards 2 and white have the written lane widths. The road signs are not drawn. |
 | FR-038 | Lane center and speed on the video | Pass | |
 | FR-039 | Frame file | Pass | One row for each frame of the original video |
 | FR-040 | Benchmark | Pass | Two full runs gave the same laps and detections |
@@ -92,7 +93,6 @@ after the car was measured. Driving forward and steering were tested on the real
 
 ## Before the hand-in
 
-1. Measure what is still open, with docs/race-day.md: speed byte, delays, camera.
-2. Measure the white board without a number, so that it can be built.
-3. Record a pink board, and drive the races and the demo.
-4. Write the testing strategy (line 9) and the results (line 12).
+1. Drive the real car by itself, with docs/race-day.md.
+2. Record a pink board, and drive the races and the demo.
+3. Write the testing strategy (line 9) and the results (line 12).

@@ -145,7 +145,7 @@ def simulate(arguments: argparse.Namespace) -> None:
 
     def show_board_and_camera(camera_picture: np.ndarray) -> bool:
         height = config.FRAME_HEIGHT
-        width = round(height * config.BOARD_LENGTH / config.BOARD_WIDTH)
+        width = round(height * track.length / track.width)
         top_view = cv2.resize(draw_car_on_board(board, simulator.state), (width, height),
                               interpolation=cv2.INTER_AREA)
         return show(SIMULATOR_WINDOW, np.hstack([top_view, camera_picture]))
@@ -279,7 +279,7 @@ def save_tables(run_folder: Path, recorder: VideoRecorder, pipeline: Pipeline,
         f"Line visibility: {visibility:.1f}%",
         *reports.latency_lines(pipeline.results, pipeline.dropped_count),
         f"Turns: {len(turns)}",
-        f"Laps estimated from the commands: {controller.lap_tracker.lap_count}",
+        f"Laps estimated from the motion: {controller.lap_tracker.lap_count}",
         *more_lines,
         f"Error: {pipeline.error or 'none'}",
     ])

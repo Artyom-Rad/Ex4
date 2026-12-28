@@ -40,12 +40,13 @@ class Planner:
     def __init__(self):
         self._last_choice = 0.0
 
-    def plan(self, local_map: LocalMap, car: CarState, speed_command: float) -> float:
+    def plan(self, local_map: LocalMap, car: CarState, speed_command: float,
+             speed_factor: float = 1.0) -> float:
         """The steering, from 0 to 100, with which the best drive begins."""
         borders, line = local_map.borders_from(car), local_map.line_from(car)
         if line is None and not len(borders):
             self._last_choice = 0.0  # nothing is known, so do not go on turning
-        drives = _simulate_drives(car.speed, real_speed(speed_command))
+        drives = _simulate_drives(car.speed, speed_factor * real_speed(speed_command))
         changes = (np.abs(np.diff(CHOICES, axis=1)).sum(axis=1)
                    + np.abs(CHOICES[:, 0] - self._last_choice))
         cost = (_border_cost(drives, borders)

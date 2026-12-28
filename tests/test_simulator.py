@@ -1,6 +1,7 @@
 import math
 from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -8,7 +9,7 @@ import config
 from camera_model import CameraModel
 from commands import STOP, Command, steering_from_degrees, tightest_radius
 from car_model import CarState, move_car, real_speed, wheel_angle
-from simulator import SimulatedCamera, Simulator, draw_car_on_board
+from simulator import SimulatedCamera, Simulator, draw_car_on_board, draw_room
 from track import load_track
 
 CRUISE = 40.0
@@ -294,3 +295,61 @@ def test_driving_backward_over_the_start_is_not_a_lap(track, fake_clock, tight_t
     drive_along(simulator, fake_clock, track.lap_length + STRAIGHT_DISTANCE, direction=-1)
     assert simulator.lap_count == 0
     assert simulator.left_lane_count == 0
+
+
+# --- the room behind the board --------------------------------------------------
+
+def room_state(track, heading=0.0, position_x=None, position_y=None):
+    return CarState(track.length / 2 if position_x is None else position_x,
+                    track.width / 2 if position_y is None else position_y, heading)
+
+
+def room_shift(before, after):
+    """How many pixels the room in the middle of the picture moved to the right."""
+    rows, left, right, reach = slice(40, 160), 240, 400, 80
+    template = before[rows, left:right]
+    found = cv2.matchTemplate(after[rows, left - reach:right + reach], template,
+                              cv2.TM_SQDIFF)
+    return int(np.argmin(found[0])) - reach
+
+
+def test_room_picture_is_seamless_around_the_circle():
+    room = draw_room()
+    scale = config.ROOM_PICTURE_PIXELS_PER_DEGREE
+    turn, both_margins = round(360 * scale), room.shape[1] - round(360 * scale)
+    assert both_margins > 0
+    assert np.array_equal(room[:, :both_margins], room[:, turn:])
+    assert room.std() > 10  # it shows something to measure by
+
+
+@pytest.mark.parametrize("heading", [0.0, 2.0, -1.0])
+def test_room_looks_the_same_after_a_full_circle(track, camera, heading):
+    first = camera._look_at_room(room_state(track, heading)).astype(int)
+    second = camera._look_at_room(room_state(track, heading + 2 * math.pi)).astype(int)
+    assert np.abs(first - second).max() <= 2
+
+
+def test_room_does_not_jump_where_the_circle_closes(track, camera):
+    small = math.radians(0.05)
+    first = camera._look_at_room(room_state(track, -small)).astype(int)
+    second = camera._look_at_room(room_state(track, small)).astype(int)
+    assert np.abs(first - second).mean() < 1.0
+
+
+@pytest.mark.parametrize("degrees", [4.0, -4.0])
+def test_room_moves_against_the_turn(track, camera, degrees):
+    before = camera.render(room_state(track))
+    after = camera.render(room_state(track, math.radians(degrees)))
+    expected = -degrees * config.CAMERA_PIXELS_PER_DEGREE
+    assert room_shift(before, after) == pytest.approx(expected, abs=4)
+
+
+def test_room_has_a_slight_parallax(track, camera):
+    middle = camera.render(room_state(track))
+    # Heading 0 looks along x, so a larger y is farther to the right.
+    beside = camera.render(room_state(track, position_y=track.width / 2 + 20))
+    degrees = math.degrees(math.atan(20 / config.ROOM_DISTANCE))
+    expected = -degrees * config.CAMERA_PIXELS_PER_DEGREE
+    assert room_shift(middle, beside) == pytest.approx(expected, abs=4)
+    one_cm = camera.render(room_state(track, position_y=track.width / 2 + 1))
+    assert abs(room_shift(middle, one_cm)) <= 2

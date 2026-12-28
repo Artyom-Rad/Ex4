@@ -19,6 +19,29 @@ from frames import Frame
 from track import Track
 
 NOISE_MARGIN = 64  # how far the noise picture can move between frames
+ROOM_MARGIN = 90.0  # degrees that the room picture goes on at both ends
+
+
+def draw_room() -> np.ndarray:
+    """The walls all around the board, unrolled to a picture. A column is a direction.
+
+    It shows random boxes, as furniture and pictures. The program measures how the car
+    turns by them, and a plain wall would show nothing.
+    """
+    random = np.random.default_rng(config.NOISE_SEED)
+    scale = config.ROOM_PICTURE_PIXELS_PER_DEGREE
+    height, width = round(90 * scale), round((360 + 2 * ROOM_MARGIN) * scale)
+    room = np.full((height, width, 3), config.WALL_COLOR, np.uint8)
+    for _box in range(config.ROOM_BOX_COUNT):
+        left, bottom = random.uniform(0, 360), random.uniform(0, 40)
+        box_width, box_height = random.uniform(2, 20, 2)
+        color = np.clip(random.normal(config.WALL_COLOR, config.ROOM_CONTRAST), 0, 255).tolist()
+        # Row 0 is the horizon. The directions in the margins are shown twice.
+        for start in (left - 360 + ROOM_MARGIN, left + ROOM_MARGIN, left + 360 + ROOM_MARGIN):
+            corners = np.array([(start, bottom), (start + box_width, bottom + box_height)])
+            first, second = np.round(corners * scale).astype(int).tolist()
+            cv2.rectangle(room, first, second, color, -1)
+    return room
 
 
 class SimulatedCamera:
@@ -51,6 +74,21 @@ class SimulatedCamera:
         self._is_wall = is_wall[first_ground_row:]
         self._wall_rows = first_ground_row // config.CAMERA_SUPERSAMPLING
 
+        self._room = draw_room()
+        self._room_center = (track.length / 2, track.width / 2)
+        # The room is drawn in the size of the frame, and only down to the last wall pixel.
+        self._room_rows = math.ceil((np.flatnonzero(is_wall.any(axis=1))[-1] + 1)
+                                    / config.CAMERA_SUPERSAMPLING)
+        sideways, up = camera_model.directions_of_pixels(config.FRAME_WIDTH, config.FRAME_HEIGHT)
+        scale = config.ROOM_PICTURE_PIXELS_PER_DEGREE
+        sideways, up = sideways[:self._room_rows], np.maximum(up[:self._room_rows], 0.0)
+        self._room_columns = ((sideways + ROOM_MARGIN) * scale).astype(np.float32)
+        self._room_picture_rows = (up * scale).astype(np.float32)
+        # How much the direction of a wall point changes for each cm beside the middle.
+        change = math.degrees(1 / config.ROOM_DISTANCE) * scale
+        self._room_change_right = (-np.cos(np.radians(sideways)) * change).astype(np.float32)
+        self._room_change_forward = (np.sin(np.radians(sideways)) * change).astype(np.float32)
+
     def render(self, state: CarState) -> np.ndarray:
         # The center of pixel 0 is half a pixel away from the edge of the board.
         scale = config.BOARD_PIXELS_PER_CM
@@ -61,13 +99,32 @@ class SimulatedCamera:
                                   state.position_y * scale - 0.5)
         large_ground = cv2.remap(self._board, board_x, board_y, cv2.INTER_LINEAR,
                                  borderMode=cv2.BORDER_CONSTANT, borderValue=config.FLOOR_COLOR)
-        large_ground[self._is_wall] = config.WALL_COLOR
+        room = self._look_at_room(state)
+        # The rows that show both ground and wall have the larger size of the ground.
+        size = config.CAMERA_SUPERSAMPLING
+        large_room = room[self._wall_rows:].repeat(size, axis=0).repeat(size, axis=1)
+        mixed_rows = slice(0, len(large_room))
+        is_wall = self._is_wall[mixed_rows]
+        large_ground[mixed_rows][is_wall] = large_room[is_wall]
 
-        image = np.full((config.FRAME_HEIGHT, config.FRAME_WIDTH, 3), config.WALL_COLOR, np.uint8)
+        image = np.empty((config.FRAME_HEIGHT, config.FRAME_WIDTH, 3), np.uint8)
+        image[:self._wall_rows] = room[:self._wall_rows]
         ground_size = (config.FRAME_WIDTH, config.FRAME_HEIGHT - self._wall_rows)
         image[self._wall_rows:] = cv2.resize(large_ground, ground_size,
                                              interpolation=cv2.INTER_AREA)
         return self._add_noise(image)
+
+    def _look_at_room(self, state: CarState) -> np.ndarray:
+        """The upper part of the picture. The walls are a circle around the board."""
+        # Beside the middle of the room, the camera sees a wall point in another direction.
+        middle_forward, middle_right = state.to_car([self._room_center])[0]
+        columns = cv2.addWeighted(self._room_change_forward, middle_forward,
+                                  self._room_change_right, middle_right,
+                                  math.degrees(state.heading) % 360
+                                  * config.ROOM_PICTURE_PIXELS_PER_DEGREE)
+        return cv2.remap(self._room, cv2.add(columns, self._room_columns),
+                         self._room_picture_rows, cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
 
     def _add_noise(self, image: np.ndarray) -> np.ndarray:
         top, left = self._random.integers(0, NOISE_MARGIN, 2)

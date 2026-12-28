@@ -65,3 +65,29 @@ def test_camera_matches_the_picture_of_the_a4_sheet():
     # The near edge of the sheet is 21 cm wide. Its right corner is hidden in the picture.
     left, right = camera_model.pixels_of_ground([(24.0, -10.5), (24.0, 10.5)], 640, 360)
     assert right[0] - left[0] == pytest.approx(272, abs=20)
+
+
+@pytest.mark.parametrize("camera_model", [
+    CameraModel(),
+    CameraModel(height=5.0, pitch=-10.0, field_of_view=90.0, forward=0.0),
+    CameraModel(pitch=8.0),
+])
+def test_pixels_of_the_directions_of_pixels_are_the_same_pixels(camera_model):
+    sideways, up = camera_model.directions_of_pixels(WIDTH, HEIGHT)
+    assert sideways.shape == up.shape == (HEIGHT, WIDTH)
+    pixels = camera_model.pixels_of_directions(sideways.ravel(), up.ravel(), WIDTH, HEIGHT)
+    columns, rows = np.meshgrid(np.arange(WIDTH), np.arange(HEIGHT))
+    assert pixels == pytest.approx(np.column_stack([columns.ravel(), rows.ravel()]), abs=1e-6)
+
+
+def test_signs_of_the_directions():
+    sideways, up = CameraModel().directions_of_pixels(WIDTH, HEIGHT)
+    assert sideways[HEIGHT // 2, 0] < 0 < sideways[HEIGHT // 2, -1]
+    assert up[-1, WIDTH // 2] < 0 < up[0, WIDTH // 2]
+
+
+def test_level_direction_straight_ahead_is_on_the_horizon():
+    camera_model = CameraModel()
+    pixel = camera_model.pixels_of_directions(np.array([0.0]), np.array([0.0]), 640, 360)[0]
+    horizon = camera_model.pixels_of_ground((1e9, 0.0), 640, 360)[0]
+    assert pixel == pytest.approx(horizon, abs=1e-3)

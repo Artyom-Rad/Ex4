@@ -1,7 +1,7 @@
 """The boards, in centimeters.
 
 The geometry files in tracks/ were traced from the board pictures in
-Race Ex4.docx. The x axis runs along the 100 cm side and the y axis points down,
+Race Ex4.docx. The x axis runs along the long side and the y axis points down,
 as in an image. All curves are closed and ordered clockwise.
 """
 
@@ -25,6 +25,8 @@ class Track:
     def __init__(self, geometry: dict):
         self.name = geometry["name"]
         self.board_color = geometry["board_color"]
+        # Three boards have the size of the document. The long white one has its own.
+        self.length, self.width = geometry.get("size", (config.BOARD_LENGTH, config.BOARD_WIDTH))
         self.center = np.array(geometry["center"])
         self.inner_border = np.array(geometry["inner"])
         self.outer_border = np.array(geometry["outer"])
@@ -70,8 +72,8 @@ class Track:
     def draw(self) -> np.ndarray:
         """Picture of the board from above."""
         size = (
-            int(config.BOARD_WIDTH * config.BOARD_PIXELS_PER_CM),
-            int(config.BOARD_LENGTH * config.BOARD_PIXELS_PER_CM),
+            int(self.width * config.BOARD_PIXELS_PER_CM),
+            int(self.length * config.BOARD_PIXELS_PER_CM),
             3,
         )
         board = np.full(size, config.BOARD_COLORS[self.board_color], np.uint8)

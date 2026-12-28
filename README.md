@@ -5,8 +5,9 @@ tracks, and a simulator of the car and the tracks.
 
 **Status:** step 6 of 7. The steering is planned with the turning radii that were
 measured last, see [docs/measured-car.md](docs/measured-car.md). The car drives by what its
-camera sees, and every run is saved. Driving forward and steering were tested on the real car. It has
-not driven by itself yet.
+camera sees, and every run is saved. The real car has driven by itself: one full lap on
+board #1 before it left the track, and the long white board. Since then it also measures its
+own movement with the camera, and that was checked on the recordings of these drives only.
 [docs/acceptance.md](docs/acceptance.md) shows what is done and what is open.
 The plan is in [docs/plan.md](docs/plan.md).
 
@@ -64,9 +65,10 @@ The testing strategy will be written later.
   (42.1 on the scale) and 19.5 degrees right (60.8). Beyond that the car gets the
   outermost byte of that side.
 - There are four boards: white #1, pink 2 and pink 4, each 70 x 100 cm, and a
-  white board without a number, whose size is not known. The lines are black,
+  long white board without a number, 60 x 160 cm. The lines are black,
   about 0.5 cm wide, with dashes of 1 to 7 cm.
-- Measured: 95 cm/s at speed 100 (byte `0xFF`) and about 21 to 26 cm/s at speed 20 (`0x99`).
+- Measured: 95 cm/s at speed 100 (byte `0xFF`), about 33 cm/s at speed 20 (`0x99`) and only
+  about 17 cm/s at speed 15.
   The turning radius, to the middle of the car, is 16 cm left and 11.5 cm right at speed 20,
   and grows with the speed. The lens is 3 cm high, tilted 2.5 degrees upward and 110
   degrees wide.
@@ -85,17 +87,16 @@ depends on them says nothing certain about the real car.
 | Noise in the simulated picture | 3 gray levels | Chosen by eye |
 | Lane width when only one border is visible | 12 cm | Assumed |
 | Lane widths of boards #1 and 4 | Taken from the pictures | Not measured, about 10 to 14 cm |
-| Size of the white board without a number | Board not built yet | Not measured, the sources disagree |
 
 The turning radius is measured from the center of the circle to the middle of the car.
 
 ## Run the simulator
 
 ```powershell
-python src/main.py simulate --board 2
+python src/main.py simulate --board 2      # or 1, 4, white
 ```
 
-Boards 1, 2 and 4 are available. Any key in the window stops the run. Options:
+Any key in the window stops the run. Options:
 `--seconds`, `--turn-speed` and `--straight-speed` (0 to 100), and `--no-window`. The
 tests run with `python -m pytest -q`.
 
@@ -128,7 +129,15 @@ The car plans a short way ahead for every frame:
    steering changes often. Getting farther along the line costs less.
 4. **Act.** Only the first part of the cheapest drive is used. The next frame plans again.
 
-The plan starts where the car will be when the command takes effect. The orange and blue
+The plan starts where the car will be when the command takes effect. For that the program
+has to know how the car moves. The commands tell it at once, but not exactly, because the
+real speed changes. So the camera corrects it, up to the time of the newest frame:
+
+- **Turning:** when the car turns right, the room above the horizon moves left in the picture.
+- **Speed:** the lines of a frame from about 0.12 s ago are moved back until they lie on the
+  lines of the newest frame. If the lines do not show the distance, the estimate is kept.
+
+The orange and blue
 dots are shown on the video, but the steering does not come from the slope between them.
 
 | State | When | What the car does |
@@ -140,8 +149,8 @@ dots are shown on the video, but the steering does not come from the slope betwe
 
 ### Turns and laps
 
-The turns, the track memory and one of the two lap counts are estimated from the
-commands, because the car does not report its position. In the simulator the true
+The turns, the track memory and one of the two lap counts come from this estimated
+movement, because the car does not report its position. In the simulator the true
 number of laps is printed next to it. On the real car, check the laps on the video.
 
 ## Drive the real car

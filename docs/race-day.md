@@ -45,7 +45,6 @@ already measured. The others are guesses.
 | `FRESHNESS_WINDOW` | Not measured but chosen: `VIDEO_DELAY` plus the p99 of vision and of command in `summary.txt`, plus about 0.05. If it is too small, the car never drives. |
 | `CAMERA_FORWARD` | Ruler: from the rear axle to the lens |
 | Check of the camera | Lay a strip of paper of 44 cm across the car's way, 25 cm in front of the rear axle, with its middle in front of the car. Run `python src/main.py drive`. The pink line has to cover the strip. |
-| White board without a number | Length and width. Send them to me, because this board is not built yet. |
 
 `TYPICAL_LANE_WIDTH` can stay as it is. For `SPEED_UP_TIME` and `SLOW_DOWN_TIME`, film a start
 and a stop from above, next to a ruler.
@@ -60,7 +59,7 @@ and a stop from above, next to a ruler.
       The yellow line follows the dashes. Steering is below 50 in left turns and above 50
       in right turns.
 - [ ] First real drive: `python src/main.py drive --send --seconds 20`
-      It drives at speed 20. Begin on board #1, which leaves the most room for errors in the
+      It drives at speed 20. Begin on the long white board, which leaves the most room for errors in the
       simulator. Keep a finger on the keyboard: any key stops the car.
 - [ ] After a clean lap, raise `SPEED_LIMIT` in `src/config.py` by 5, and then the straight
       speed. Raise the turn speed last. Go one step back when the car touches a line.
@@ -85,7 +84,7 @@ For every race:
 | 2 | | | | | |
 | 3 | | | | | |
 
-The lap count in `summary.txt` is an estimate from the commands. The phone video decides.
+The lap count in `summary.txt` is an estimate from the commands and the camera. The phone video decides.
 
 ## 5. The class demo
 

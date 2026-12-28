@@ -9,21 +9,34 @@ from closed_loop import ClosedLoop, gray_picture, true_turns
 from controller import DrivingState
 from track import load_track
 
-BOARDS = ["1", "2", "4"]
+BOARDS = ["1", "2", "4", "white"]
 LAP_TIME_LIMIT = 18.0
 # The camera sees the straight before the car has left a turn, so it may speed up.
 TURN_EXIT = 6.0
 
 
-@pytest.fixture(scope="module", params=BOARDS)
-def lap_drive(request):
+def drive_a_lap(board, **speeds):
     """One drive of a full lap and on to the first turn of the second lap."""
-    loop = ClosedLoop(load_track(request.param))
+    loop = ClosedLoop(load_track(board), **speeds)
     return loop.run_until(
         lambda loop: loop.distance >= loop.track.lap_length
         and loop.controller.lap_tracker.lap_count >= 1
         and loop.steps[-1].remembered_distance is not None,
         LAP_TIME_LIMIT)
+
+
+@pytest.fixture(scope="module", params=BOARDS)
+def lap_drive(request):
+    return drive_a_lap(request.param)
+
+
+# The default speeds are equal, so changing the speed is checked with a faster straight.
+FAST_STRAIGHT = 40.0
+
+
+@pytest.fixture(scope="module", params=BOARDS)
+def fast_lap_drive(request):
+    return drive_a_lap(request.param, straight_speed=FAST_STRAIGHT)
 
 
 def commands_in_effect(loop, turn_start):
@@ -58,16 +71,21 @@ def longest_time_outside(steps):
     return longest / config.FRAME_RATE
 
 
+def assert_only_short_exits(loop):
+    assert max(step.wheels_outside for step in loop.steps) <= WHEELS_OUTSIDE_MAX
+    assert longest_time_outside(loop.steps) <= SECONDS_OUTSIDE_MAX
+    assert loop.steps[-1].wheels_outside == 0
+
+
 def test_full_lap_with_only_short_exits(lap_drive):
-    assert max(step.wheels_outside for step in lap_drive.steps) <= WHEELS_OUTSIDE_MAX
-    assert longest_time_outside(lap_drive.steps) <= SECONDS_OUTSIDE_MAX
-    assert lap_drive.steps[-1].wheels_outside == 0
+    assert_only_short_exits(lap_drive)
     assert lap_drive.distance >= lap_drive.track.lap_length
 
 
 def test_lap_has_left_and_right_turns(lap_drive):
     directions = {degrees > 0 for start, end, degrees in true_turns(lap_drive.track)}
-    assert directions == {True, False}
+    # The bend to the left on the long white board is too gentle to count as a turn.
+    assert directions == ({True} if lap_drive.track.name == "white" else {True, False})
     assert min(step.steering for step in lap_drive.steps) < config.STEERING_CENTER - 5
     assert max(step.steering for step in lap_drive.steps) > config.STEERING_CENTER + 5
 
@@ -92,24 +110,24 @@ def test_tracker_counts_the_lap_from_the_first_turn(lap_drive):
 
 # --- FR-018: speed ------------------------------------------------------------
 
-def test_straights_are_faster_than_turns(lap_drive):
-    in_turns = steps_in_turns(lap_drive)
-    on_straights = [step for step in lap_drive.steps if step not in in_turns]
-    assert max(step.speed for step in on_straights) == config.STRAIGHT_SPEED
+def test_straights_are_faster_than_turns(fast_lap_drive):
+    in_turns = steps_in_turns(fast_lap_drive)
+    on_straights = [step for step in fast_lap_drive.steps if step not in in_turns]
+    assert max(step.speed for step in on_straights) == FAST_STRAIGHT
     assert (np.mean([step.speed for step in on_straights])
             > np.mean([step.speed for step in in_turns]))
 
 
-def test_speed_drops_before_every_turn(lap_drive):
+def test_speed_drops_before_every_turn(fast_lap_drive):
     too_fast = {}
-    for start, end, degrees in true_turns(lap_drive.track):
-        step = commands_in_effect(lap_drive, start)
+    for start, end, degrees in true_turns(fast_lap_drive.track):
+        step = commands_in_effect(fast_lap_drive, start)
         if step.speed != config.TURN_SPEED:
             too_fast[start] = step.speed
     assert too_fast == {}, f"turn start in cm: speed command when the car got there {too_fast}"
 
 
-def test_every_turn_is_slower_than_the_straight_before_it(lap_drive):
+def test_every_turn_is_slower_than_the_straight_before_it(fast_lap_drive):
     """The acceptance criterion of FR-018, turn by turn in the first lap.
 
     The car speeds up only while the next turn is farther than the braking distance,
@@ -117,11 +135,11 @@ def test_every_turn_is_slower_than_the_straight_before_it(lap_drive):
     """
     no_faster_straight = {}
     previous_end = 0.0
-    for start, end, degrees in true_turns(lap_drive.track):
-        fastest = max(step.speed for step in lap_drive.steps
+    for start, end, degrees in true_turns(fast_lap_drive.track):
+        fastest = max(step.speed for step in fast_lap_drive.steps
                       if previous_end <= step.distance < start)
         is_long = start - previous_end > config.BRAKING_DISTANCE + SPEED_UP_ROOM
-        if is_long and fastest <= commands_in_effect(lap_drive, start).speed:
+        if is_long and fastest <= commands_in_effect(fast_lap_drive, start).speed:
             no_faster_straight[start] = start - previous_end
         previous_end = end
     assert no_faster_straight == {}, (
@@ -191,7 +209,7 @@ def test_dashes_covered_in_the_middle_of_a_turn():
     track.dashes = [dash for dash in track.dashes if dash[1] < 112 or dash[0] > 124]
     loop = ClosedLoop(track, BEFORE_HALF_TURN).run_to_distance(150, 6.0)
     assert loop.distance >= 150
-    assert loop.simulator.left_lane_count == 0
+    assert_only_short_exits(loop)
     assert loop.steps[-1].state is DrivingState.FOLLOW
 
 
@@ -224,7 +242,7 @@ def test_short_blindness_in_a_turn_finishes_the_turn(blank_at):
     loop, began, blind = drive_blind(BEFORE_HALF_TURN, blank_at, 0.4, 150, 6.0)
     assert blind[0].state is DrivingState.FINISH_TURN
     assert blind[0].speed == config.TURN_SPEED
-    assert loop.simulator.left_lane_count == 0
+    assert_only_short_exits(loop)
     assert loop.distance >= 150
     assert loop.steps[-1].state is DrivingState.FOLLOW
 

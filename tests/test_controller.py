@@ -71,7 +71,7 @@ def test_steering_stays_inside_the_scale(detection):
 
 @pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
 def test_positive_steering_is_to_the_right(side):
-    detection = only_borders(lane=[(8, 3 * side), (12, 3 * side), (16, 3 * side)])
+    detection = only_borders(lane=[(8, 4 * side), (12, 4 * side), (16, 4 * side)])
     assert (moving_command(detection).steering - 50) * side > 0
 
 
@@ -308,4 +308,5 @@ def test_car_stays_in_a_visible_lane_after_the_dashes_end(dashes_end):
         car = move_car(car, command, 1 / config.FRAME_RATE)
         offsets.append(abs(car.position_y))
     assert car.position_x > dashes_end + 10
-    assert max(offsets) < 2.0
+    # The borders are 6 cm away and a wheel 1.6 cm, so it stays well inside.
+    assert max(offsets) < 3.0

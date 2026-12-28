@@ -125,7 +125,7 @@ def test_simulate_saves_all_files_and_prints_the_summary(simulation):
     assert summary in simulation.printed
     assert "Times the car left the lane: 0" in simulation.printed
     assert "Full laps inside the lane: 0" in simulation.printed
-    assert "Laps estimated from the commands: 0" in simulation.printed
+    assert "Laps estimated from the motion: 0" in simulation.printed
 
 
 def test_the_controller_gets_the_capture_time_of_the_frame(simulation):

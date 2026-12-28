@@ -110,7 +110,8 @@ The line numbers are those of `race assingment.txt`.
 | config.py | All settings. Values that were not measured are marked TEMPORARY. |
 | commands.py | The steering and speed command, and the steering scale |
 | track.py | The boards in centimeters: dashes and both border lines |
-| car_model.py | How the car moves, and an estimate of its motion from the commands |
+| car_model.py | How the car moves, and an estimate of its motion from the commands and the camera |
+| camera_motion.py | Measures turning and speed from the pictures of the car |
 | simulator.py | Camera picture, check for crossing a border line, true lap count |
 | frames.py | Frame sources and the buffer that holds one frame |
 | camera_model.py | Converts between pixels and points on the ground |
@@ -177,7 +178,7 @@ Answered by the user on 25 December 2026.
 
 | # | Question | Decision | Used in |
 |---|---|---|---|
-| 1 | Size of the white board without a number | Still unknown. The other three boards are 70 x 100 cm and are built first. | Step 2 |
+| 1 | Size of the white board without a number | 60 x 160 cm, measured on 27 December. The other three boards are 70 x 100 cm. | Step 2 |
 | 2 | Does detection have to work on video 12 (white dashes on a dark road)? | No. Run on it and report the result only. It does not count toward the detection target. | Step 3 |
 | 2b | Detection rate on our boards | Aim for 100%. The SRS minimum stays above 95% (FR-009). The measured rate is reported as it is. | Step 3 |
 | 3 | May steering add a small correction toward the lane center? | Yes | Step 4 |
@@ -185,5 +186,5 @@ Answered by the user on 25 December 2026.
 | 5 | What does "the left angle is wider" mean? | The turning radius to the left is larger. The user will supply the values later. | Step 4 |
 | 6 | Where are screenshots saved? | output/ | Step 6 |
 
-Still open: the size of the white board without a number. It is needed before that
-board can be built with the lane widths written on its picture.
+The white board without a number was traced from its picture with the measured size. The
+lane widths written on the picture fit within 0.5 cm.
