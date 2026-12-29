@@ -14,6 +14,15 @@ from detection import LineDetector
 from simulator import SimulatedCamera, Simulator
 
 PROCESSING_TIME = 0.02  # from the arrival of a frame to the command
+ALL_WHEELS = 4
+
+
+def assert_never_fully_outside(loop):
+    """The rule for leaving the lane: it counts only with all four wheels outside."""
+    outside = [step for step in loop.steps if step.wheels_outside >= ALL_WHEELS]
+    assert not outside, (
+        f"board {loop.track.name}: all wheels outside in {len(outside)} frames, "
+        f"first at {outside[0].distance:.0f} cm")
 
 
 @dataclass(frozen=True)

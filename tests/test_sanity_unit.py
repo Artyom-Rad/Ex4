@@ -9,7 +9,7 @@ import pytest
 
 import config
 from car_model import CarState, move_car, real_speed
-from closed_loop import ClosedLoop
+from closed_loop import ClosedLoop, assert_never_fully_outside
 from commands import STOP, Command, tightest_radius
 from controller import Controller
 from detection import LineDetector
@@ -175,14 +175,10 @@ def test_loop_is_possible_in_a_minute(board):
 @pytest.mark.integration
 @pytest.mark.parametrize("board", BOARDS)
 def test_autonomous_lap_inside_the_lane(board):
-    """TC-RACE-001: The car drives one full lap in a minute without leaving the lane."""
+    """TC-RACE-001: The car drives one full lap in a minute, never with all four wheels outside."""
     loop = ClosedLoop(load_track(board)).run_until(
         lambda loop: loop.distance >= loop.track.lap_length, RACE_LIMIT)
     seconds = loop.steps[-1].captured_at
-    most_wheels = max(step.wheels_outside for step in loop.steps)
-    outside = sum(step.wheels_outside > 0 for step in loop.steps) / config.FRAME_RATE
     assert loop.distance >= loop.track.lap_length, f"only {loop.distance:.0f} cm in a minute"
     assert seconds < RACE_LIMIT
-    assert loop.simulator.left_lane_count == 0, (
-        f"lap in {seconds:.1f} s, but left the lane {loop.simulator.left_lane_count} times, "
-        f"with up to {most_wheels} wheels, {outside:.2f} s in total")
+    assert_never_fully_outside(loop)

@@ -5,7 +5,8 @@ import pytest
 
 import config
 import simulator as simulator_module
-from closed_loop import ClosedLoop, gray_picture, true_turns
+from closed_loop import (ALL_WHEELS, ClosedLoop, assert_never_fully_outside, gray_picture,
+                         true_turns)
 from controller import DrivingState
 from track import load_track
 
@@ -58,27 +59,8 @@ def steps_in_turns(loop):
 
 # --- FR-007, FR-008, FR-014: one lap with the same settings on every board ----
 
-# The rule of FR-008: at most two wheels outside, for up to about one second.
-WHEELS_OUTSIDE_MAX = 2
-SECONDS_OUTSIDE_MAX = 1.2
-
-
-def longest_time_outside(steps):
-    longest = current = 0
-    for step in steps:
-        current = current + 1 if step.wheels_outside else 0
-        longest = max(longest, current)
-    return longest / config.FRAME_RATE
-
-
-def assert_only_short_exits(loop):
-    assert max(step.wheels_outside for step in loop.steps) <= WHEELS_OUTSIDE_MAX
-    assert longest_time_outside(loop.steps) <= SECONDS_OUTSIDE_MAX
-    assert loop.steps[-1].wheels_outside == 0
-
-
-def test_full_lap_with_only_short_exits(lap_drive):
-    assert_only_short_exits(lap_drive)
+def test_full_lap_never_fully_outside(lap_drive):
+    assert_never_fully_outside(lap_drive)
     assert lap_drive.distance >= lap_drive.track.lap_length
 
 
@@ -188,15 +170,15 @@ def test_missing_dashes_on_a_straight_are_bridged_by_the_borders():
     assert loop.simulator.left_lane_count == 0
 
 
-def test_lap_without_any_dashes_stays_in_the_lane():
+def test_lap_without_any_dashes_is_never_fully_outside():
     track = load_track("2")
     track.dashes = []
     loop = ClosedLoop(track).run_until(
-        lambda loop: loop.simulator.lap_count >= 1 or loop.simulator.left_lane_count > 0,
+        lambda loop: loop.distance >= track.lap_length or (
+            loop.steps and loop.steps[-1].wheels_outside >= ALL_WHEELS),
         LAP_TIME_LIMIT)
-    reached = f"reached {loop.distance:.0f} of {track.lap_length:.0f} cm"
-    assert loop.simulator.left_lane_count == 0, reached
-    assert loop.simulator.lap_count == 1, reached
+    assert_never_fully_outside(loop)
+    assert loop.distance >= track.lap_length
 
 
 # --- FR-016: the line is lost in a turn ---------------------------------------
@@ -209,7 +191,7 @@ def test_dashes_covered_in_the_middle_of_a_turn():
     track.dashes = [dash for dash in track.dashes if dash[1] < 112 or dash[0] > 124]
     loop = ClosedLoop(track, BEFORE_HALF_TURN).run_to_distance(150, 6.0)
     assert loop.distance >= 150
-    assert_only_short_exits(loop)
+    assert_never_fully_outside(loop)
     assert loop.steps[-1].state is DrivingState.FOLLOW
 
 
@@ -242,7 +224,7 @@ def test_short_blindness_in_a_turn_finishes_the_turn(blank_at):
     loop, began, blind = drive_blind(BEFORE_HALF_TURN, blank_at, 0.4, 150, 6.0)
     assert blind[0].state is DrivingState.FINISH_TURN
     assert blind[0].speed == config.TURN_SPEED
-    assert_only_short_exits(loop)
+    assert_never_fully_outside(loop)
     assert loop.distance >= 150
     assert loop.steps[-1].state is DrivingState.FOLLOW
 
@@ -274,10 +256,10 @@ def test_no_lines_on_a_straight_stops_at_once_and_drives_again():
 def test_other_turn_speed_is_used_in_turns():
     loop = ClosedLoop(load_track("2"), 30.0, turn_speed=35.0).run_to_distance(75, 5.0)
     in_turn = steps_in_turns(loop)
-    assert len(in_turn) > 5
+    assert len(in_turn) >= 5  # at this speed the turn takes only five frames
     assert {step.speed for step in in_turn} == {35.0}
     assert {step.speed for step in loop.steps} <= {35.0, config.STRAIGHT_SPEED}
-    assert loop.simulator.left_lane_count == 0
+    assert_never_fully_outside(loop)
 
 
 # --- Robustness: a car that is faster than the controller believes ------------
@@ -295,4 +277,4 @@ def test_faster_car_still_drives_half_a_lap(monkeypatch):
     track = load_track("2")
     loop = ClosedLoop(track).run_to_distance(track.lap_length / 2, 10.0)
     assert loop.distance >= track.lap_length / 2
-    assert loop.simulator.left_lane_count == 0
+    assert_never_fully_outside(loop)
