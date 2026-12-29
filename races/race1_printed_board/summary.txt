@@ -1,0 +1,13 @@
+Frames recorded: 1480
+Frames processed: 1475
+Line visibility: 96.2%
+Latency video link (ms): p50 133.7, p95 168.4, p99 173.3
+Latency vision (ms): p50 22.4, p95 38.1, p99 49.1
+Latency command (ms): p50 29.4, p95 75.6, p99 90.7
+Latency end to end (ms): p50 192.7, p95 256.7, p99 277.5
+Processed frames without a command: 176
+Dropped frames: 5
+Turns: 22
+Laps estimated from the motion: 6
+Packets sent to the car: yes
+Error: none
