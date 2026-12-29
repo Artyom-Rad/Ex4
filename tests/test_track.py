@@ -6,13 +6,15 @@ import pytest
 import config
 from track import TRACKS_FOLDER, available_tracks, load_track
 
-BOARDS = ["1", "2", "4", "white"]
+BOARDS = ["1", "2", "4", "5", "printed", "white"]
 BOARD_2_WIDTHS = [15, 12, 16.5, 11.2, 12.5, 12, 14.5, 15, 14, 11.5]
 WHITE_WIDTHS = [18.5, 11.4, 17.4, 22.5, 10.9, 22.5]
 WHITE_TURNS = [210, -55, 210]
+BOARD_5_WIDTHS = [12, 14.7, 15, 11.5, 16, 11.6, 15.5, 11.7, 13.5, 14]
+PRINTED_WIDTH = 15.6  # free between the two borders, everywhere
 # Degrees of each swing of the heading in one lap: positive is a right turn.
 PICTURE_TURNS = {"1": [270, -180, 270], "2": [270, -180, 270], "4": [270, -180, 270],
-                 "white": WHITE_TURNS}
+                 "5": [270, -180, 270], "printed": [270, -180, 270], "white": WHITE_TURNS}
 
 
 @pytest.fixture(scope="module", params=BOARDS)
@@ -129,6 +131,26 @@ def test_white_board_has_the_measured_size_and_the_written_widths():
     for measured in measured_widths:
         between_centers = np.linalg.norm(np.subtract(measured["outer"], measured["inner"]))
         assert between_centers - config.LINE_WIDTH == pytest.approx(measured["width"], abs=0.5)
+
+
+def test_board_5_has_the_written_widths():
+    board = load_track("5")
+    measured_widths = read_measured_widths("5")
+    assert [measured["width"] for measured in measured_widths] == BOARD_5_WIDTHS
+    for measured in measured_widths:
+        between_centers = np.linalg.norm(np.subtract(measured["outer"], measured["inner"]))
+        assert between_centers - config.LINE_WIDTH == pytest.approx(measured["width"], abs=0.5)
+        assert distance_to_line(np.array(measured["inner"]), board.inner_border) < 0.5
+        assert distance_to_line(np.array(measured["outer"]), board.outer_border) < 0.5
+
+
+def test_printed_board_has_the_same_width_everywhere():
+    """The curves of the file are the middles of the lines."""
+    board = load_track("printed")
+    widths = np.array([distance_to_line(point, board.outer_border)
+                       for point in board.inner_border]) - config.LINE_WIDTH
+    assert widths.min() == pytest.approx(PRINTED_WIDTH, abs=0.2)
+    assert widths.max() == pytest.approx(PRINTED_WIDTH, abs=0.2)
 
 
 @pytest.mark.parametrize("name", ["1", "4"])
