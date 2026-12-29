@@ -1,8 +1,8 @@
 # Review of related simulations
 
-**Recommendation: build our own simulator (WP-13), in Python with OpenCV and
+**Decision: we built our own simulator, in Python with OpenCV and
 NumPy.** None of the five simulators below contains our boards or our car.
-Webots comes closest, but it does not suit this computer.
+Webots comes closest, but it does not suit our computer.
 
 The review is based on the documentation pages listed at the end, opened on
 25 December 2026. No simulator was installed or run.
@@ -75,6 +75,17 @@ models, and the project is no longer maintained.
 Ideas taken from the others: the list of camera settings from Donkey Car,
 separate left and right steering limits from Webots, and random changes of the
 picture from Gym-Duckietown.
+
+## Looking back after the races
+
+The choice held. The simulated car drives by the same code as the real one. It finishes a lap on all six boards,
+and the real car drove the three boards of the races. The laps are compared in
+[framework-results.md](framework-results.md). Three limits
+showed up in practice:
+
+- The real motor almost stalls at speed 15. The simulated one drives at any speed.
+- The real car drives a little differently in each run, so the program measures its motion with the camera.
+- The simulated room has steady light. False dashes and broken borders were found only in real recordings.
 
 ## Pages opened
 

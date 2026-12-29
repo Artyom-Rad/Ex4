@@ -1,74 +1,119 @@
-# המכונית אחרי המדידות
+# The car after the measurements
 
-המדידות מ-SRS סעיף 5.4 ומשני הסרטונים מ-26.12 (פניות במהירות 20 עם הקצוות החדשים) נמצאות ב-`src/config.py`.
+What was measured on the real car, how, and where the program uses it. The values are in
+`src/config.py`. They come from section 5.4 of the SRS, from two videos of 26 December 2026 (turns at speed
+20 with the new steering ends), and from the drives of 27 and 28 December.
 
-## מהירות
-`byte = 128 + speed * 127 / 100`: ‏20 נותן `0x99`, ‏60 נותן `0xCC` ו-100 נותן `0xFF`.
+## Speed
 
-המהירות האמיתית לא גדלה באופן אחיד: ב-20 המכונית נוסעת 33 ס"מ לשנייה, ב-60 כ-73 וב-100 רק 95. לכן `real_speed` משתמשת בטבלה (`REAL_SPEEDS`) ומשלימה בקו ישר בין הנקודות. ב-15 היא נוסעת רק 17, ובפניות 10 עד 15, כי המנוע כמעט נעצר. לכן נוסעים ב-20.
+`byte = 128 + speed * 127 / 100`: 20 gives `0x99`, 60 gives `0xCC` and 100 gives `0xFF`.
 
-בפנייה מלאה היא מאטה רק מעט: 31.6 שמאלה ו-30 ימינה (`speed_kept_in_turn`).
+The real speed does not grow evenly with the command. The car drives 33 cm/s at 20, about 73 at 60 and
+only 95 at 100. So `real_speed` uses a table (`REAL_SPEEDS`) with straight lines between the points. At 15
+the car drives only 17 cm/s, and 10 to 15 in turns, because the motor almost stalls. That is why we race
+at 20.
 
-**איך זה נמדד?** מהנסיעה האמיתית בלוח #1 (27.12). כל פריים מהסרטון שצולם מלמעלה יושר לפי הלוח, וכך התקבל מיקום המכונית בס"מ. אחר כך חיפשנו מהירויות ורדיוסים שמסבירים את המסלול לפי הפקודות שנשלחו. הרדיוסים יצאו 15.9 ו-11.7, כמעט כמו שנמדדו.
+Full steering slows the car only a little: 31.6 cm/s to the left and 30 to the right
+(`speed_kept_in_turn`).
 
-**למה המספרים הקודמים (26 ו-21) הטעו?** הם נמדדו במעגלים שלמים, ושם המכונית מאטה יותר. בפניות הקצרות של הלוח היא לא מספיקה להאט. המתכנן חשב שהיא איטית יותר, התחיל לפנות מאוחר, והמכונית יצאה מהמסלול.
+**How was it measured?** From a real drive on board 1 on 27 December. Every frame of a video from above
+was straightened by the board, which gives the position of the car in cm. Then we searched for the speeds
+and radii that explain the path from the commands that were sent. The radii came out as 15.9 and 11.7 cm,
+almost as measured before.
 
-**האצה ובלימה:** לוקח 0.33 שנייה לסגור 63% מהפרש המהירות בהאצה, ורק 0.07 בבלימה (`next_speed`). נמדד מסרטונים מלמעלה ליד סרגל.
+**Why were the earlier numbers (26 and 21 cm/s) misleading?** They came from full circles, in which the car
+slows down more. The turns of a board are too short for that. The planner believed that the car was slower,
+began its turns late, and the car left the track.
 
-## מדידת התנועה מהמצלמה (`camera_motion.py`)
-המהירות האמיתית משתנה מנסיעה לנסיעה, ולכן מספר קבוע ב-config לא מספיק.
+**Speeding up and braking:** it takes 0.33 s to close 63% of the difference when speeding up, and only
+0.07 s when braking (`next_speed`). Measured in videos from above, next to a ruler.
 
-**סיבוב:** כשהמכונית פונה ימינה, החדר שמעל האופק זז שמאלה בתמונה. משווים את החדר בין שני פריימים (phase correlation) ומחלקים ב-2.5 פיקסלים למעלה.
+## Motion measured by the camera (`camera_motion.py`)
 
-**מהירות:** לוקחים את הקווים מפריים של לפני כ-0.12 שנייה ומזיזים אותם אחורה ב-44 מרחקים, מ-0 עד 10.75 ס"מ. המרחק שבו הם נופלים הכי טוב על הקווים בפריים החדש הוא המרחק שנסענו. מרחק חלקי זמן הוא המהירות.
+The real speed changes from drive to drive, so a fixed number in the config is not enough.
 
-**למה לא תמיד יש מהירות?** קו גבול ישר נראה אותו דבר אחרי כל מרחק, אז רק קווקווים ופניות מלמדים משהו. כשההתאמה לא ברורה, נשארים עם ההערכה.
+**Turning:** when the car turns right, the room above the horizon moves left in the picture. The room is
+compared between two frames (phase correlation), and the shift is divided by 2.5 pixels per degree.
 
-**תיקון ההערכה (`MotionEstimate.correct`):** התמונה מגיעה באיחור. לכן מתקנים את המיקום בזמן הצילום, ומריצים שוב את הפקודות שנשלחו מאז. `speed_factor` זוכר אם המכונית מהירה או איטית מהרשום, והמתכנן משתמש בו.
+**Speed:** the lines of a frame from about 0.12 s ago are moved back by 44 distances, from 0 to 10.75 cm.
+The distance at which they lie best on the lines of the newest frame was driven. Distance divided by time
+is the speed.
 
-**בדיקה מול סרטונים מלמעלה:** המתאם בקצב הסיבוב הוא 0.96 ו-0.97, והשגיאה החציונית במהירות היא 4.0 ו-2.4 ס"מ לשנייה.
+**Why is there not always a speed?** A straight border looks the same after any distance. Only dashes and
+turns tell something. If the match is not clear, the estimate is kept.
 
-## כשהקו נעלם או כשיוצאים מהנתיב (28.12)
-בנסיעות של 28.12 הלוח הלבן עבר טוב, אבל בלוחות 1 ו-4 המכונית יצאה מהמסלול. ההשוואה בין הסרטון מלמעלה לפקודות שנשלחו הראתה את הסיבות, וכל אחת תוקנה:
+**Correcting the estimate (`MotionEstimate.correct`):** the picture arrives late. So the position is
+corrected at the time the picture was taken, and the commands sent since then are applied again.
+`speed_factor` remembers whether the car is faster or slower than the table, and the planner uses it.
 
-**1. המשך הקו (`local_map.py`, הפונקציה `_continuation`).** באמצע סיבוב חד הקווקווים יוצאים מהתמונה. קודם הקו הומשך לפי זווית הקווקו האחרון, וההמשך רץ לתוך הגבול. המתכנן שלח "ישר" ב-5 פריימים, והמכונית יצאה. עכשיו מנסים הרבה קשתות ובוחרים את זו שנשארת בין הגבולות הזכורים. קשת שחצתה גבול נחשבת גרועה מנקודת החצייה והלאה.
+**Checked against videos from above:** the correlation of the turning rate is 0.96 and 0.97, and the median
+error of the speed is 4.0 and 2.4 cm/s.
 
-**החזקת הפנייה (`turn_side` ב-`planner.py`).** זו הדרישה מהמסמך: "it will finish the turn alone even if it loses the line". כל עוד המצב הוא `FINISH_TURN` והמכונית באמת מסתובבת (יותר מ-12 מעלות ברבע שנייה), מותר לבחור רק היגוי לאותו צד. הכיוון נלקח מהסיבוב שנמדד ולא מהפקודה האחרונה, כדי לא להחזיק טעות. בנסיעה על הלוח המודפס (28.12 בערב) המכונית יצאה כי זה היה חסר.
+## When the line disappears, or the car leaves the lane (28 December)
 
-**2. קווקווים מזויפים (`without_false_dashes`).** שרבוט בפינת לוח 4 נראה כמו קווקו, והמכונית פנתה אליו. עכשיו קווקו נפסל אם הוא יושב על גבול זכור, או אם הדרך אליו חוצה גבול. סומכים רק על גבולות שנראו מקרוב, כי מרחוק קווקווים מתמזגים ונראים כמו גבול. מכונית שעומדת על הגבול בודקת רק מהקו הזכור, כי ממנה שום גבול לא מפריד בינה לבין שפת הלוח, שגם היא נראית כמו קווקווים.
+On 28 December the car did well on the long white board but left boards 1 and 4. Comparing the video from
+above with the commands showed the reasons, and each one was corrected:
 
-**3. מחוץ לנתיב (`_note_lane` ב-`controller.py`).** המכונית בחוץ אם יש גבול זכור בינה לבין הקו הזכור, ב-3 פריימים ברצף. היא מנסה לחזור 1.5 שנייה, ואז עוצרת. היא ממשיכה רק אחרי 3 פריימים שנראים כמו הנתיב שלנו: קווקווים בין שני גבולות.
+1. **Continuing the line** (`_continuation` in `local_map.py`). In the middle of a sharp turn the dashes
+   leave the picture. The line used to go on at the angle of the last dash and ran into the border. The
+   planner sent "straight" for 5 frames, and the car left the lane. Now many arcs are tried, and the one that
+   stays between the remembered borders is used. An arc that crossed a border counts as bad from there on.
+2. **Holding a turn** (`turn_side` in `planner.py`). In the state `FINISH_TURN`, while the car really turns
+   (more than 12 degrees in a quarter of a second), only steering to the same side is allowed. The side comes
+   from the measured turn and not from the last command, so that a mistake is not held.
+3. **False dashes** (`without_false_dashes`). A scribble in the corner of board 4 looked like a dash, and the
+   car turned to it. Now a dash is refused if it lies on a remembered border, or if the way to it crosses one.
+   Only borders seen from close by are trusted, because far dashes run together and look like a border. A car
+   on a border looks only from the remembered line, because from there no border lies between it and the edge
+   of the board, which also looks like dashes.
+4. **Outside the lane** (`_note_lane` in `controller.py`). The car is outside if a remembered border lies
+   between it and the remembered line, in 3 frames in a row. It tries to come back for 1.5 s and then stops. It
+   drives on only after 3 frames that look like our lane: dashes between two borders.
+5. **Jumps of the speed** (`_corrected_speed` in `car_model.py`). Sometimes the camera matched the wrong dash
+   and measured 1 instead of 26 cm/s. A speed that is far from the estimate and also from the last measurement
+   does not count, unless it repeats 7 times in a row.
+6. **A slow start** (`warm_up` in `main.py`). The first calculations are slow, so the first frames were too
+   old and stops were sent. Now some simulated frames are calculated before the video is opened.
 
-**4. קפיצות במהירות (`_corrected_speed` ב-`car_model.py`).** לפעמים המצלמה התאימה קווקו לא נכון ומדדה 1 במקום 26 ס"מ לשנייה. מהירות שרחוקה גם מההערכה וגם מהמדידה הקודמת לא נחשבת, אלא אם היא חוזרת 7 פעמים ברצף.
+**Not solved:** in the left half turn of board 1 the car leaves the lane. In the simulator 2 to 3
+wheels are outside for about 0.8 s in each lap, and in one of six laps all four for a moment. The dashed line bends there with a radius of about 13 cm, and
+the car needs about 16. Another way into the turn might avoid it, but that was not tried.
 
-**5. התחלה איטית (`warm_up` ב-`main.py`).** החישובים הראשונים איטיים, ולכן הפריימים הראשונים היו ישנים מדי ונשלחו פקודות עצירה. עכשיו מחשבים כמה פריימים מדומים לפני שפותחים את הווידאו.
+## Delays (27 December, `latency-test`)
 
-**מה לא נפתר:** בפרסה שמאלה של לוח 1 יוצאים 2 עד 4 גלגלים לכ-0.9 שנייה, כי הסיבוב צר מרדיוס הפנייה (כ-15 ס"מ בנסיעה האמיתית).
-
-## השהיות (27.12, `latency-test`)
-| | ערך | איך נמדד |
+| | Value | How it was measured |
 |---|---|---|
-| וידאו | 0.125 שנ' | 60 הבהובים של המסך, חציון 0.122 ו-0.128 |
-| פקודה | 0.035 שנ' | סרטון של 240 פריימים לשנייה: הגלגלים באמצע הדרך כשהמסך מתחלף |
+| Video | 0.125 s | 60 flashes of the screen, medians 0.122 and 0.128 |
+| Command | 0.035 s | Video at 240 frames per second: the wheels are half way when the screen changes |
 
-**למה טעות קטנה בהשהיית המסך לא משנה?** היא מתווספת לאחת ההשהיות ונגרעת מהשנייה, והבקר משתמש בסכום שלהן: 0.16 שנייה.
+**Why does a small error in the delay of the screen not matter?** It is added to one delay and taken from
+the other, and the controller uses their sum: 0.16 s.
 
-## פניות
-| | שמאלה | ימינה |
+## Turns
+
+| | Left | Right |
 |---|---|---|
-| מהירות 20 | 16 ס"מ | 11.5 ס"מ |
-| מהירות 60 (עם הקצוות הישנים) | 22.5 ס"מ | 17 ס"מ |
+| Speed 20 | 16 cm | 11.5 cm |
+| Speed 60, with the old steering ends | 22.5 cm | 17 cm |
 
-הרדיוס נמדד באמצע המכונית, והמודל מחשב לפי הסרן האחורי, 2 ס"מ מאחור. לפי פיתגורס: `sqrt(16² - 2²) = 15.9`.
+The radius was measured to the middle of the car. The model uses the rear axle, 2 cm further back. By
+Pythagoras: `sqrt(16² - 2²) = 15.9`.
 
-הזווית הגדולה ביותר היא `atan(4 / 15.9) = 14.1` מעלות שמאלה ו-19.5 ימינה. **דוגמה:** `steering=45` הוא 9 מעלות שמאלה. `9 / 14.1 = 0.636`, ולכן ה-byte הוא `128 - 0.636 * 72 = 82`.
+The largest angle is `atan(4 / 15.9) = 14.1` degrees to the left and 19.5 to the right. **Example:** wheel 45
+is 9 degrees to the left. `9 / 14.1 = 0.636`, so the byte is `128 - 0.636 * 72 = 82`.
 
-הקצוות הם `0x38` ו-`0xC8`, לפי `steering-test`.
+The ends are `0x38` and `0xC8`, from `steering-test`.
 
-## מצלמה
-האופק נמצא 12.5 שורות מתחת לאמצע התמונה, והזווית היא 2.5 מעלות. לכן באמצע יש 5 פיקסלים למעלה. עם 5 פיקסלים לכל מעלה, 55 מעלות היו מגיעות רק לפיקסל 275, אבל הן בקצה התמונה, בפיקסל 320. לכן קנה המידה גדל לכיוון הצדדים (`_bend`). זה תיקון העיוות.
+## Camera
 
-**בדיקה:** שורה 233 יוצאת 20.0 ס"מ לפני הגלגלים הקדמיים, כמו שנמדד.
+The horizon is 12.5 rows below the middle of the picture, and the tilt is 2.5 degrees. So there are 5 pixels
+for each degree in the middle. With 5 pixels everywhere, 55 degrees would reach only pixel 275, but they are at
+the edge of the picture, at pixel 320. So the scale grows toward the sides (`_bend`). This corrects the
+distortion of the lens.
 
-## בטיחות
-`SPEED_LIMIT = 20`. ‏`drive` דוחה מהירות גבוהה יותר, ו-`CarLink.send` חוסמת אותה שוב לפני השליחה. בנהיגה ידנית מתחילים מהגבול, ורק המקש `+` מעלה.
+**Check:** row 233 comes out 20.0 cm in front of the front wheels, as measured.
+
+## Safety
+
+`SPEED_LIMIT = 20`. `drive` refuses a higher speed, and `CarLink.send` limits it again before sending. Manual
+driving starts at the limit, and only the `+` key raises it.

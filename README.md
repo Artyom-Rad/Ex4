@@ -3,13 +3,81 @@
 A small WiFi camera car that drives itself along a dashed line on hand-drawn
 tracks, and a simulator of the car and the tracks.
 
-**Status:** step 6 of 7. The steering is planned with the turning radii that were
-measured last, see [docs/measured-car.md](docs/measured-car.md). The car drives by what its
-camera sees, and every run is saved. The real car has driven by itself. It does well on the
-long white board, but it left boards #1 and 4 on 28 December. The causes were found in the
-recordings and corrected. The corrected program has not driven the real car yet.
-[docs/acceptance.md](docs/acceptance.md) shows what is done and what is open.
-The plan is in [docs/plan.md](docs/plan.md).
+**Status: finished.** On 29 December 2026 the real car drove three boards by itself, 5 to 6 full laps
+in a minute on each.
+
+| I want to | Go to |
+|---|---|
+| See the car drive | [The races](#the-races) |
+| Try it without a car | [Quick start](#quick-start) |
+| Read the results | [docs/framework-results.md](docs/framework-results.md) |
+| Understand the program | [docs/architecture.md](docs/architecture.md) |
+| Drive the real car | [docs/race-day.md](docs/race-day.md) |
+
+## The races
+
+The car drives alone: a computer reads its camera over WiFi and sends back wheel and speed. Each
+picture shows about one lap, filmed from above on the left, and what the program sees on the right.
+**Click a picture for the full minute.**
+
+All three races used the same program and settings: **speed 20** on straights and in turns, **wheel from
+42.1 to 60.8** (50 is straight, and these are the ends the wheels really reach), and no steering trim.
+The laps were counted on the phone videos.
+
+### Race 1: printed white board, 6 laps
+
+[![Race 1](races/race1_printed_board/preview.gif)](races/race1_printed_board/phone.mp4)
+
+Six full laps, and no wheel crossed a border.
+[Phone video](races/race1_printed_board/phone.mp4) ·
+[Original video](races/race1_printed_board/original.mp4) ·
+[Overlay video](races/race1_printed_board/overlay.mp4) ·
+[CSV](races/race1_printed_board/frames.csv)
+
+### Race 2: long white board, 5 laps
+
+[![Race 2](races/race2_long_white_board/preview.gif)](races/race2_long_white_board/phone.mp4)
+
+Five full laps. The program itself estimated 4 (`summary.txt`), but the phone video decides. Two wheels
+crossed the inner border twice, at 0:08 and 0:20, for about 0.4 seconds.
+[Phone video](races/race2_long_white_board/phone.mp4) ·
+[Original video](races/race2_long_white_board/original.mp4) ·
+[Overlay video](races/race2_long_white_board/overlay.mp4) ·
+[CSV](races/race2_long_white_board/frames.csv)
+
+### Race 3: pink board 5, the difficult one, 5 laps
+
+[![Race 3](races/race3_pink_board_5/preview.gif)](races/race3_pink_board_5/phone.mp4)
+
+Five full laps. The program itself estimated 6, but the phone video decides.
+[Phone video](races/race3_pink_board_5/phone.mp4) ·
+[Original video](races/race3_pink_board_5/original.mp4) ·
+[Overlay video](races/race3_pink_board_5/overlay.mp4) ·
+[CSV](races/race3_pink_board_5/frames.csv)
+
+- **It leaves the lane for moments and comes back.** In the top left turn it goes partly over the outer
+  border, most visibly at about 0:09, 0:31 and 0:42. There are 11 crossings in the minute. In 10 of them
+  at most two wheels are outside, for less than a second. At 0:48 a third wheel crosses for a moment.
+  [All of them are listed](docs/framework-results.md#leaving-the-lane).
+- **Expected improvements, not tested:**
+  - The drive could be smoother, but that depends on the hardware, mainly on the turning radius of the
+    car. It is about 16 cm to the left and 11.5 cm to the right at speed 20, which is large for the narrow
+    turns of this board.
+  - A lower speed could also make the drive smoother, at the cost of fewer laps in a minute.
+  - Stronger hardware could also make it smoother.
+
+Every file of the races is explained in [races/README.md](races/README.md).
+
+## Quick start
+
+You need Python 3.12 or later for the versions in `requirements.txt`. We used 3.15 on Windows 10. No car is
+needed for these.
+
+```powershell
+python -m pip install -r requirements.txt
+python src/main.py simulate --board 5      # the simulated car drives, any key stops it
+python src/main.py video                   # a window with a button to upload your own video
+```
 
 ## The problem
 
@@ -36,7 +104,8 @@ and speed. The software has to:
 - A video overlay: lane center, yellow line, limit line, four dots, steering
   (0-100) and speed.
 - Steering, recovery, speed control and lap counting.
-- A simulator with the four boards from the pictures in `Race Ex4.docx`.
+- A simulator with six boards: four from the pictures in `Race Ex4.docx`, board 5 and a printed board.
+- A window to upload a video and get it back with the overlay.
 - For each run: original video, overlay video, frame CSV and turns CSV, plus
   line visibility and a latency report.
 - A fixed benchmark for the simulator and for real videos.
@@ -52,7 +121,8 @@ and speed. The software has to:
 - Reverse in autonomous driving.
 - Support for other car models, and changes to the car's hardware or firmware.
 
-The testing strategy will be written later.
+The requirements are in [SRS.docx](SRS.docx), the scope of the work in [SOW.docx](SOW.docx), and the testing
+strategy in [docs/STP.md](docs/STP.md).
 
 ## The car and the tracks
 
@@ -64,7 +134,7 @@ The testing strategy will be written later.
   right. This is the wanted direction. The wheels reach only about 14 degrees left
   (42.1 on the scale) and 19.5 degrees right (60.8). Beyond that the car gets the
   outermost byte of that side.
-- There are four boards: white #1, pink 2 and pink 4, each 70 x 100 cm, and a
+- There are six boards: white #1, pink 2, 4 and 5, and a printed white one, each 70 x 100 cm, and a
   long white board without a number, 60 x 160 cm. The lines are black,
   about 0.5 cm wide, with dashes of 1 to 7 cm.
 - Measured: 95 cm/s at speed 100 (byte `0xFF`), about 33 cm/s at speed 20 (`0x99`) and only
@@ -77,13 +147,14 @@ The testing strategy will be written later.
 
 ## Values that are not measured yet
 
-These values are placeholders, marked TEMPORARY in `src/config.py`. A result that
+These values are not exact. All but the last are marked TEMPORARY in `src/config.py`. A result that
 depends on them says nothing certain about the real car.
 
 | Value | Placeholder | Status |
 |---|---|---|
 | Distance from rear axle to lens | 3 cm | Assumed |
 | Delay of the computer screen in latency-test | 0.03 s | Assumed. It moves time between the video delay and the command delay, and their sum stays the same. |
+| Turning radius at speed 60 | 22.5 cm left, 17 cm right | Measured, but with the old steering ends. At speed 20 it changes the plan by about 0.5 cm. |
 | Noise in the simulated picture | 3 gray levels | Chosen by eye |
 | Lane width when only one border is visible | 12 cm | Assumed |
 | Lane widths of boards #1 and 4 | Taken from the pictures | Not measured, about 10 to 14 cm |
@@ -93,7 +164,7 @@ The turning radius is measured from the center of the circle to the middle of th
 ## Run the simulator
 
 ```powershell
-python src/main.py simulate --board 2      # or 1, 4, white
+python src/main.py simulate --board 2      # or 1, 4, 5, printed, white
 ```
 
 Any key in the window stops the run. Options:
@@ -112,10 +183,11 @@ Each run gets a folder in `output/`:
 | `turns.csv` | One row for each turn: number, lap, direction, size in degrees, start and end in seconds and in driven cm, and whether the track memory held the speed down before it |
 | `timing.csv` | When each stage finished with each processed frame, and whether it saw the dashed line |
 | `summary.txt` | Line visibility, latency percentiles, dropped frames, turns and laps |
-| `metadata.json` | The settings of the run: mode, board, speeds, delays, noise seed and versions |
+| `metadata.json` | The settings of the run: mode, board, speeds, delays, noise seed and versions. Runs from before the evening of 29 December 2026 do not have it, and so the three races do not either. |
 
 Times are in seconds from the first frame. Times in the CSV files are exact, while the
-videos play at a constant rate: the one that the camera reports. If the computer is too slow
+videos play at a constant rate: the one that the camera reports. The camera of the car reports 30
+frames per second and about 25 arrive, so these videos play 1.2 times too fast. If the computer is too slow
 for the simulator, its videos get the mean rate that was really reached.
 
 `simulate` follows the real clock, so two runs differ a little. With `--fixed-step` it uses a
@@ -190,13 +262,20 @@ never send.
 
 In `drive`, any key in the video window stops the car.
 
-## Find the lines in videos
+## Video replay: find the lines in a video
 
 ```powershell
-python src/main.py video videos/7.mp4 videos/8.mp4 videos/12.mp4 videos/17.mp4
+python src/main.py video                          # choose a video in a window
+python src/main.py video videos/7.mp4 my.mp4      # or name one or more files
 ```
 
-This saves each video with the overlay, and a CSV with the steering and speed that the
+![The window of the video mode](docs/images/video-replay.png)
+
+**Upload video...** asks for a file, and the bar shows the progress. After that, **Open overlay** plays the
+result. The video has to be from the camera of the car, or at least 16:9. To try it at once, use
+`races/race1_printed_board/original.mp4`.
+
+Both ways save each video with the overlay, and a CSV with the steering and speed that the
 program would command, in `output/` and prints in how many frames a
 line was found. Video 12 shows a different track, with white dashes on a dark road.
 Lines found there are not reliable.
@@ -222,9 +301,32 @@ This drives 60 simulated seconds on every board, runs detection on every video i
 version give the same laps and detections. Only the processing times change. The full
 latency, with the video link, is in the `summary.txt` of a run.
 
-## Requirements
+## Tests
 
-Python 3.8 or later, with `opencv-python`, `numpy` and `pytest`.
+```powershell
+python -m pytest -q                 # about 10 minutes on an old laptop
+python -m pytest -q -m slow         # the long runs
+```
+
+No test can reach the real car. The strategy is in [docs/STP.md](docs/STP.md), and the last results are in
+[docs/test-report.md](docs/test-report.md).
+
+## Documents
+
+| Document | Content |
+|---|---|
+| [SRS.docx](SRS.docx) | Software requirements, each with its acceptance criterion and status |
+| [SOW.docx](SOW.docx) | Scope of the work |
+| [docs/simulation-review.md](docs/simulation-review.md) | Review of related simulations, and why we built our own |
+| [docs/architecture.md](docs/architecture.md) | The parts, the way from a frame to a command, diagrams |
+| [docs/training-mechanism.md](docs/training-mechanism.md) | Training mechanism and benchmark, in the simulator and on real videos |
+| [docs/STP.md](docs/STP.md), [docs/STD.md](docs/STD.md) | Testing strategy and test cases |
+| [docs/test-report.md](docs/test-report.md) | Test results, coverage, and bugs that were added on purpose |
+| [docs/race-day.md](docs/race-day.md) | Checklist for driving the real car |
+| [docs/measured-car.md](docs/measured-car.md) | What was measured on the car, and how |
+| [docs/framework-results.md](docs/framework-results.md) | Results of the races and the conclusion |
+| [docs/acceptance.md](docs/acceptance.md) | Status of every assignment item and requirement |
+| [docs/plan.md](docs/plan.md) | The plan from the beginning of the project |
 
 ## Folders
 
@@ -232,6 +334,7 @@ Python 3.8 or later, with `opencv-python`, `numpy` and `pytest`.
 |---|---|
 | `src/` | Source code. Board geometry is in `src/tracks/`. |
 | `tests/` | Automated tests |
-| `docs/` | Plan, measurements, reviews and race-day checklist |
-| `output/` | Files saved by runs |
-| `videos/`, `my-car-control/` | Inputs and reference, not changed by this project |
+| `races/` | The three recorded races |
+| `docs/` | Documents |
+| `output/` | Files saved by runs. Not in the repository. |
+| `videos/`, `my-car-control/` | Test videos and the reference repository. Not in the repository. |

@@ -1,7 +1,8 @@
 # Plan
 
-Every assignment item, requirement and work package, mapped to a step. The
-design in sections 5 and 6 is a proposal and waits for approval.
+Every assignment item, requirement and work package, mapped to a step. This is the plan from the
+beginning of the project, and all its steps are done. How the program is built today is in
+[architecture.md](architecture.md), and the status of every item is in [acceptance.md](acceptance.md).
 
 ## 1. Steps
 
@@ -14,7 +15,7 @@ design in sections 5 and 6 is a proposal and waits for approval.
 | 4 | Control loop in the simulator | WP-05, WP-06 |
 | 5 | Run files, reports, benchmark, docs/training-mechanism.md | WP-08, WP-12 |
 | 6 | Car link with dry run, docs/race-day.md, docs/acceptance.md | WP-02, WP-11 |
-| 7 | docs/results.md, after the race recordings arrive | - |
+| 7 | docs/framework-results.md, from the race recordings | - |
 
 Two work packages have no step of their own:
 
@@ -28,23 +29,23 @@ The line numbers are those of `race assingment.txt`.
 
 | Line | Item | Step | Where |
 |---|---|---|---|
-| 2 | Repository, problem and scope in the README | 0 | README.md. The user decided that no repository is needed now. |
+| 2 | Repository, problem and scope in the README | 0 | README.md. The repository is on GitHub. |
 | 3 | SRS | Done | SRS.docx |
 | 4 | Short review of related simulations | 1 | docs/simulation-review.md |
 | 5 | Find or build the simulation | 1, 2 | Choice in the review, then src/simulator.py and src/track.py |
 | 6 | Control loop framework for the simulation | 4 | src/controller.py, src/pipeline.py |
 | 7 | Overlay with lane center, wheel and speed | 3 | src/overlay.py |
 | 8 | Training mechanism and benchmark | 5 | docs/training-mechanism.md, src/benchmark.py |
-| 9 | Testing strategy | Later | Postponed by the user. Automated tests are still written in steps 2 to 6. |
+| 9 | Testing strategy | 7 | docs/STP.md, with the test cases in docs/STD.md. The automated tests were written in steps 2 to 6. |
 | 10 | Races, with everything recorded | 5, 6 | Recording in step 5, checklist in step 6. The user runs the races. |
-| 11 | Recorded demo in class | 6 | docs/race-day.md. The user gives the demo. |
-| 12 | Conclusion with a description of the results | 7 | docs/results.md |
+| 11 | Recorded demo in class | 6, 7 | The team hands in the three recorded races in races/ as the demo |
+| 12 | Conclusion with a description of the results | 7 | docs/framework-results.md |
 
 ## 3. Functional requirements
 
 | ID | Requirement | Step | Main module |
 |---|---|---|---|
-| FR-001 | Video from the car | 6 | frames.py |
+| FR-001 | Video from the car | 6 | sources.py |
 | FR-002 | Drive command, 16 bytes with a checksum | 6 | car_link.py |
 | FR-003 | Repeated command at a fixed rate | 4 (loop), 6 (packets) | pipeline.py, car_link.py |
 | FR-004 | Safe stop | 6 | car_link.py |
@@ -82,7 +83,7 @@ The line numbers are those of `race assingment.txt`.
 | FR-036 | Simulated car and track | 2 | simulator.py |
 | FR-037 | Tracks from the pictures | 2 | track.py |
 | FR-038 | Lane center and speed on the video | 3 (drawing), 4 (live value) | overlay.py |
-| FR-039 | Frame file | 5 | recorder.py |
+| FR-039 | Frame file | 5 | reports.py |
 | FR-040 | Benchmark | 5 | benchmark.py |
 
 ## 4. Non-functional requirements
@@ -95,7 +96,7 @@ The line numbers are those of `race assingment.txt`.
 | NFR-004 | Model precision and runtime | 6 | Not applicable while there is no model. Recorded in docs/acceptance.md. |
 | NFR-005 | Video encoding | 6 | Needs the real stream, so the user has to check it |
 | NFR-006 | Physical link | 6 | docs/acceptance.md |
-| NFR-007 | Network transport | 6 | frames.py, car_link.py |
+| NFR-007 | Network transport | 6 | sources.py, car_link.py |
 | NFR-008 | Lighting | 3 | detection.py |
 | NFR-009 | Controls shown to the operator | 6 | manual.py |
 | NFR-010 | Readable code | 2 to 6 | All modules |
@@ -103,7 +104,7 @@ The line numbers are those of `race assingment.txt`.
 | NFR-012 | Meaningful names | 2 to 6 | All modules |
 | NFR-013 | No idle code | 2 to 6 | All modules |
 
-## 5. Proposed design
+## 5. Design
 
 | Module in src/ | Responsibility |
 |---|---|
@@ -113,7 +114,7 @@ The line numbers are those of `race assingment.txt`.
 | car_model.py | How the car moves, and an estimate of its motion from the commands and the camera |
 | camera_motion.py | Measures turning and speed from the pictures of the car |
 | simulator.py | Camera picture, check for crossing a border line, true lap count |
-| frames.py | Frame sources and the buffer that holds one frame |
+| frames.py | A frame, and the slot that holds the newest one |
 | camera_model.py | Converts between pixels and points on the ground |
 | detection.py | Finds the dashes, the border lines and the dots |
 | overlay.py | Draws on the frame, decides nothing |
@@ -131,6 +132,7 @@ The line numbers are those of `race assingment.txt`.
 | latency_test.py | Measures the delay of the video and of the commands |
 | manual.py | Keyboard driving and screenshot |
 | shutdown.py | Turns Ctrl+C into a request to stop |
+| replay_window.py | The window with the upload button of the video mode |
 | main.py | Command-line options |
 
 Steering: for each frame, planner.py compares 243 short drives and uses the first choice
@@ -161,8 +163,7 @@ source -> [capture] -> newest frame -> [vision] -> newest detection -> [control]
 
 - The picture is tilted 2.5 degrees upward, which also fits video 17. Videos 7 and 8 fit a
   tilt of about 0.
-- No video shows a pink board. Until one exists, pink can be checked only in the
-  simulator and on the photos.
+- The old test videos show no pink board. The race on pink board 5 is in `races/`.
 - The videos show the white board #1 (7, 8 and 17) and a printed play mat with
   white dashes on a dark road (12). In 7 and 8 the car drives counterclockwise.
 - A recorded video can test detection, but not driving: the car in it does not

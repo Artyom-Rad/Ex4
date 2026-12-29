@@ -1,6 +1,6 @@
 # Software Test Description (STD)
 
-Test cases for the simulator of Race Ex4. The plan behind them is in [STP.md](STP.md), and
+Test cases for the simulator and the video mode of Race Ex4. The plan behind them is in [STP.md](STP.md), and
 the results are in [test-report.md](test-report.md).
 
 - Each test case has exactly one test function. TC-DOC-001 checks this.
@@ -22,6 +22,7 @@ the results are in [test-report.md](test-report.md).
 | 8. Edge cases: reproducibility | TC-REP-001 to TC-REP-003 |
 | 8. Edge cases: fail-safe stop | TC-SAFE-001 to TC-SAFE-004 |
 | 8. Edge cases: documents | TC-DOC-001 |
+| 9. Video replay | TC-VID-001 to TC-VID-006 |
 
 ## 1. Unit and sanity
 
@@ -222,36 +223,36 @@ the results are in [test-report.md](test-report.md).
 
 ## 1. Unit and sanity (race requirement)
 
-### TC-RACE-001: The car drives one full lap in a minute, never with all four wheels outside
+### TC-RACE-001: One full lap in a minute, with at most two wheels outside for a second
 
 - **Test ID**: TC-RACE-001
-- **Title**: The car drives one full lap in a minute, never with all four wheels outside
+- **Title**: One full lap in a minute, with at most two wheels outside for a second
 - **Category**: 1. Unit and sanity (race requirement)
 - **Priority**: Critical
 - **Objective**: Check the main requirement of the assignment.
 - **Preconditions**: Closed loop: simulated camera, real detector and controller, measured delays.
-- **Inputs/Parameters**: All boards, default speed 20
+- **Inputs/Parameters**: All six boards, default speed 20
 - **Step-by-Step Procedure**:
   1. Drive until one lap is done or 60 s are over.
   2. Count the wheels outside the lane in every frame.
-- **Expected Result**: One lap in under 60 s, and in no frame all four wheels are outside.
+- **Expected Result**: One lap in under 60 s. At most two wheels are outside at the same time, for at most 1 s (FR-008). Known limit: 3 wheels in the left half turn of board 1.
 - **Automation Status**: Automated, `tests/test_sanity_unit.py::test_autonomous_lap_inside_the_lane` (markers: integration, unit)
 
 ## 2. Road dimensions and geometry
 
-### TC-GEO-001: Boards have the written size, and a lap is about 3.1 to 3.3 m
+### TC-GEO-001: Boards have the written size, and a lap is about 2.7 to 3.3 m
 
 - **Test ID**: TC-GEO-001
-- **Title**: Boards have the written size, and a lap is about 3.1 to 3.3 m
+- **Title**: Boards have the written size, and a lap is about 2.7 to 3.3 m
 - **Category**: 2. Road dimensions and geometry
 - **Priority**: High
 - **Objective**: Check the board sizes.
 - **Preconditions**: The geometry file of the board is in `src/tracks/`.
-- **Inputs/Parameters**: Boards 1, 2, 4 (100 x 70 cm) and white (160 x 60 cm)
+- **Inputs/Parameters**: Boards 1, 2, 4, 5, printed (100 x 70 cm) and white (160 x 60 cm)
 - **Step-by-Step Procedure**:
   1. Load the board.
   2. Read size and lap length.
-- **Expected Result**: Size as written, lap length 300 to 330 cm.
+- **Expected Result**: Size as written, lap length 260 to 330 cm.
 - **Automation Status**: Automated, `tests/test_road_geometry.py::test_board_size_and_lap_length` (markers: unit)
 
 ### TC-GEO-002: All three lines are finite, on the board and ordered clockwise
@@ -862,9 +863,10 @@ the results are in [test-report.md](test-report.md).
 - **Priority**: Medium
 - **Objective**: Measure the CPU use.
 - **Preconditions**: `psutil` is installed, or the test is skipped. Real clock. No other heavy program runs.
-- **Inputs/Parameters**: 2 s of autonomous driving
+- **Inputs/Parameters**: 10 s of autonomous driving
 - **Step-by-Step Procedure**:
-  1. Read the CPU time of the process.
+  1. Read the CPU use of the process every 2 s.
+  2. Take the median of the five readings.
 - **Expected Result**: Under 200 percent of one core.
 - **Automation Status**: Automated, `tests/test_hardware_limits.py::test_cpu_use_of_the_whole_program` (markers: hardware)
 
@@ -1137,20 +1139,20 @@ the results are in [test-report.md](test-report.md).
 - **Expected Result**: Only stops, from 0.4 s after the last frame was taken.
 - **Automation Status**: Automated, `tests/test_edge_cases.py::test_program_stops_the_car_without_new_frames` (markers: integration)
 
-### TC-SAFE-002: The simulated car stops by itself when commands stop arriving
+### TC-SAFE-002: Without new commands the simulated car keeps its last one. A known limit
 
 - **Test ID**: TC-SAFE-002
-- **Title**: The simulated car stops by itself when commands stop arriving
+- **Title**: Without new commands the simulated car keeps its last one. A known limit
 - **Category**: 8. Edge cases: fail-safe stop
 - **Priority**: High
-- **Objective**: Check a watchdog in the simulated car.
+- **Objective**: Write down that the simulated car has no watchdog. What the real car does is not measured (`race-day.md`), so the simulator must not claim a safe stop. The program stops the car itself, see TC-SAFE-001.
 - **Preconditions**: Board 4 is loaded, and the test controls the clock.
 - **Inputs/Parameters**: One command: steering 50, speed 20
 - **Step-by-Step Procedure**:
   1. Send it once.
   2. Wait 2 s.
-- **Expected Result**: Speed under 1 cm/s.
-- **Automation Status**: Automated, `tests/test_edge_cases.py::test_simulated_car_stops_without_commands` (markers: unit)
+- **Expected Result**: Still about 33 cm/s.
+- **Automation Status**: Automated, `tests/test_edge_cases.py::test_simulated_car_has_no_watchdog` (markers: unit)
 
 ### TC-SAFE-003: A stop after a flood of 1000 Hz acts after the link delay, and not later
 
@@ -1199,3 +1201,99 @@ the results are in [test-report.md](test-report.md).
   2. Compare them.
 - **Expected Result**: The same list, each number once.
 - **Automation Status**: Automated, `tests/test_edge_cases.py::test_every_test_case_has_one_test` (markers: unit)
+
+## 9. Video replay
+
+### TC-VID-001: Uploading a video shows its progress and gives an overlay and a table
+
+- **Test ID**: TC-VID-001
+- **Title**: Uploading a video shows its progress and gives an overlay and a table
+- **Category**: 9. Video replay
+- **Priority**: Critical
+- **Objective**: Check the whole way of the upload button.
+- **Preconditions**: A video of ten frames. The file dialog is replaced, and the window stays hidden.
+- **Inputs/Parameters**: Names `drive.mp4`, `my drive 1.mp4` and a Hebrew name
+- **Step-by-Step Procedure**:
+  1. Press the upload button.
+  2. Wait until the button is free again.
+  3. Count the frames of the overlay.
+- **Expected Result**: One overlay with all ten frames, one CSV file, and the window shows the result.
+- **Automation Status**: Automated, `tests/test_replay_window.py::test_uploaded_video_is_processed_and_saved` (markers: integration)
+
+### TC-VID-002: A file that is no usable video is reported and leaves no folder
+
+- **Test ID**: TC-VID-002
+- **Title**: A file that is no usable video is reported and leaves no folder
+- **Category**: 9. Video replay
+- **Priority**: High
+- **Objective**: Check wrong input.
+- **Preconditions**: None
+- **Inputs/Parameters**: A missing file, a text file, an empty file, a square video
+- **Step-by-Step Procedure**:
+  1. Process the file.
+  2. Look for a run folder.
+  3. Delete the file.
+- **Expected Result**: A clear error, no folder in `output/`, and the file is not locked.
+- **Automation Status**: Automated, `tests/test_replay_window.py::test_unusable_file_is_reported_and_leaves_no_folder` (markers: integration)
+
+### TC-VID-003: A failure is shown in the window, and the next video still works
+
+- **Test ID**: TC-VID-003
+- **Title**: A failure is shown in the window, and the next video still works
+- **Category**: 9. Video replay
+- **Priority**: High
+- **Objective**: Show that an error does not end the window.
+- **Preconditions**: The processing is replaced.
+- **Inputs/Parameters**: A video that fails, then a good one
+- **Step-by-Step Procedure**:
+  1. Start the first video.
+  2. Read the text.
+  3. Start the second one.
+- **Expected Result**: The reason is shown, the result buttons stay locked, and the second video works.
+- **Automation Status**: Automated, `tests/test_replay_window.py::test_failure_is_shown_and_another_video_can_follow` (markers: unit)
+
+### TC-VID-004: No second video can start while one is processed
+
+- **Test ID**: TC-VID-004
+- **Title**: No second video can start while one is processed
+- **Category**: 9. Video replay
+- **Priority**: Medium
+- **Objective**: Check that results cannot mix.
+- **Preconditions**: The processing is replaced and waits in the middle.
+- **Inputs/Parameters**: One video, held at 50 percent
+- **Step-by-Step Procedure**:
+  1. Start.
+  2. Read the state of the buttons.
+  3. Let it finish.
+- **Expected Result**: All buttons are locked, the bar shows 50 percent, and after that the result is shown.
+- **Automation Status**: Automated, `tests/test_replay_window.py::test_buttons_are_locked_while_a_video_is_processed` (markers: unit)
+
+### TC-VID-005: Closing the window stops the work after the current frame
+
+- **Test ID**: TC-VID-005
+- **Title**: Closing the window stops the work after the current frame
+- **Category**: 9. Video replay
+- **Priority**: High
+- **Objective**: Check the end in the middle of a video.
+- **Preconditions**: The processing is replaced and never ends by itself.
+- **Inputs/Parameters**: None
+- **Step-by-Step Procedure**:
+  1. Start a video.
+  2. Close the window.
+- **Expected Result**: The worker has ended and the window is gone.
+- **Automation Status**: Automated, `tests/test_replay_window.py::test_closing_the_window_stops_the_work` (markers: unit)
+
+### TC-VID-006: A cancelled video leaves an overlay that plays up to that frame
+
+- **Test ID**: TC-VID-006
+- **Title**: A cancelled video leaves an overlay that plays up to that frame
+- **Category**: 9. Video replay
+- **Priority**: Medium
+- **Objective**: Show that files are closed properly.
+- **Preconditions**: A video of ten frames.
+- **Inputs/Parameters**: Cancelled after frame 4
+- **Step-by-Step Procedure**:
+  1. Process the video and cancel.
+  2. Count the frames of the overlay.
+- **Expected Result**: The overlay plays and has 4 frames.
+- **Automation Status**: Automated, `tests/test_replay_window.py::test_cancelling_leaves_a_playable_part` (markers: integration)

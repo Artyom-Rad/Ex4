@@ -1,8 +1,8 @@
 # Training mechanism
 
 **"Training" here means automatic tuning of the settings in `src/config.py`, scored
-by the benchmark.** There is no neural network. This document defines the mechanism. It
-is not built. The present values were tuned by hand in the simulator.
+by the benchmark.** There is no neural network. This document defines the mechanism. The automatic
+search is not built. The present values were tuned by hand with the same loop, see "What was really done".
 
 ## What is tuned
 
@@ -19,7 +19,7 @@ and boards are never tuned, because that would hide a wrong measurement.
 
 A set of values is accepted only if:
 
-1. The car never leaves the lane.
+1. The car keeps the rule of the SRS (FR-008): at most two wheels cross a border, for up to about a second.
 2. At least 95% of the test frames with a visible dash are marked correctly, and at most
    one point less than with the best values so far.
 3. The p95 processing time is at most 10% above that of the present values.
@@ -60,3 +60,35 @@ simulated car whose values differ from those of the controller.
 A recorded video can judge vision only, because its car does not react to our commands.
 On the track, steering and speed are changed by hand, one at a time, starting at low
 speed. When a TEMPORARY value is measured, it is replaced and the tuning is repeated.
+
+## The benchmark
+
+`python src/main.py benchmark` runs the same test every time, so two versions can be compared.
+
+| | In the simulator | On real videos |
+|---|---|---|
+| Runs | 60 simulated seconds on each of the six boards | Every video in `videos/` |
+| Measures | Full laps, times the car left the lane, line visibility, processing time | Line visibility, visible borders, processing time |
+| Cannot show | Slipping, a weak battery, real light | Driving, because the recorded car does not follow the commands |
+
+The column `left_lane` counts every time that a wheel crosses a border. That is stricter than FR-008.
+Two runs of one version give the same laps and detections. The last results are in
+[framework-results.md](framework-results.md).
+
+## What was really done
+
+The loop was the one above, with a person in place of the random search: drive, look at the recording, find
+the cause, change one thing, and run the benchmark and the tests again. One rule was not kept: board 4 was
+also used for tuning. So the only independent check was the real car.
+
+| What was learned | Where it came from | What changed |
+|---|---|---|
+| The formula from the slope could not follow narrow turns | Simulator, with the measured turning radii | The planner that compares 243 short drives |
+| Drives of 36 cm were too short for the half turns | Simulator, boards 2 and 4 | `PLAN_DISTANCE` 36 to 44 |
+| Commands came too late | Flashing screen filmed by the camera of the car | `VIDEO_DELAY` 0.125 s and `COMMAND_DELAY` 0.035 s, used in the plan |
+| The car was faster in turns than measured in circles | Drive on board 1, filmed from above | `REAL_SPEEDS`, `FULL_TURN_SPEED_LEFT` and `FULL_TURN_SPEED_RIGHT` |
+| The motor almost stalls at speed 15 | Two filmed drives | Turn and straight speed 20 |
+| A scribble in a corner looked like a dash | Recording of board 4, 28 December | False dashes are removed with the remembered borders |
+| Far borders broke into pieces that looked like dashes | Recordings of board 5 | `BORDER_GAP_MAX` and the other `BORDER_` settings |
+
+The final check was the real car on three boards on 29 December 2026: 6, 5 and 5 full laps in a minute.

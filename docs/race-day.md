@@ -33,8 +33,8 @@ air**.
 
 ## 2. Before the day: measure
 
-Change the values in `src/config.py`. The speeds, the turning radii and the camera are
-already measured. The others are guesses.
+Change the values in `src/config.py`. Only `CAMERA_FORWARD` is still assumed, and `FRESHNESS_WINDOW` is
+chosen. The others were measured, and are needed again only if the car changes.
 
 | Setting | How to measure |
 |---|---|
@@ -51,7 +51,7 @@ and a stop from above, next to a ruler.
 
 - [ ] Run `python -m pytest -q` and `python src/main.py benchmark`. If board 2 or 4 shows
       a lane exit, lower `TURN_SPEED` in `src/config.py`.
-- [ ] Record a short video on a pink board. No such video exists yet.
+- [x] Record a short video on a pink board. Done: race 3 is on pink board 5.
 
 ## 3. Before the day: first drives by itself
 
@@ -63,7 +63,7 @@ and a stop from above, next to a ruler.
       simulator. Keep a finger on the keyboard: any key stops the car.
 - [ ] After a clean lap, raise `SPEED_LIMIT` in `src/config.py` by 5, and then the straight
       speed. Raise the turn speed last. Go one step back when the car touches a line.
-- [ ] Best turn / straight speed: #1 ____ / ____  2 ____ / ____  4 ____ / ____
+- [ ] Best turn / straight speed: #1 ____ / ____  2 ____ / ____  4 ____ / ____  5 20 / 20
 
 ## 4. The races
 
@@ -75,21 +75,23 @@ For every race:
 - [ ] Start: `python src/main.py drive --send --turn-speed __ --straight-speed __`
       It stops after 60 seconds.
 - [ ] Wait for "Saved in ...". Check that the folder holds `original.mp4`, `overlay.mp4`,
-      `frames.csv`, `turns.csv`, `timing.csv` and `summary.txt`, and that both videos play.
+      `frames.csv`, `turns.csv`, `timing.csv`, `summary.txt` and `metadata.json`, and that both videos play.
 - [ ] Rename the folder, for example `race1_board2`, and copy it to a second place.
 
 | Race | Board | Turn / straight speed | Laps on the phone video | Lane exits | Notes |
 |---|---|---|---|---|---|
-| 1 | | | | | |
-| 2 | | | | | |
-| 3 | | | | | |
+| 1 | Printed white | 20 / 20 | 6 | None | `races/race1_printed_board` |
+| 2 | Long white | 20 / 20 | 5 | 2 crossings, two wheels | `races/race2_long_white_board` |
+| 3 | Pink 5 | 20 / 20 | 5 | 11 crossings, once three wheels | `races/race3_pink_board_5` |
 
 The lap count in `summary.txt` is an estimate from the commands and the camera. The phone video decides.
 
-## 5. The class demo
+## 5. A demo
+
+The team hands in the three recorded races as the recorded demo. For a live one:
 
 - [ ] Come early, and repeat a slow drive in the room, because the light is different.
-- [ ] Show the simulator (`python src/main.py simulate --board 2 --seconds 20`), then the
+- [ ] Show the simulator (`python src/main.py simulate --board 5 --seconds 20`), then the
       real car for one minute, then the overlay video and `frames.csv` of that run.
 - [ ] Somebody films the demo.
 - [ ] Plan B without a car: the simulator, and `python src/main.py drive --video videos/7.mp4`
@@ -104,4 +106,5 @@ The lap count in `summary.txt` is an estimate from the commands and the camera. 
 | It swings from side to side | Raise `PLAN_CHANGE_WEIGHT` from 0.25 to 0.5 |
 | It loses the line | Look at `overlay.mp4`. Change the light before the color rules. |
 
-After the races, give me the folders and the filled-in table for `docs/results.md`.
+After the races, copy the run folders to `races/`, and write the results into
+[framework-results.md](framework-results.md).
