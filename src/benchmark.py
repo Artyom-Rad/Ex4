@@ -7,9 +7,10 @@ same laps. Only the measured processing times change.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional
 
@@ -17,6 +18,8 @@ import config
 import reports
 from controller import Controller
 from detection import LineDetector
+from frames import Frame
+from pipeline import VisionResult
 from simulator import Simulator
 from track import load_track
 from video_files import open_video, read_frames
@@ -89,6 +92,41 @@ def drive_board(board_name: str, seconds: float) -> BenchmarkResult:
     result.lap_count = simulator.lap_count
     result.left_lane_count = simulator.left_lane_count
     return result
+
+
+@dataclass
+class FixedStepRun:
+    """What happened in a drive with a simulated clock, with the same names as in Pipeline."""
+
+    results: list = field(default_factory=list)
+    command_changes: list = field(default_factory=list)
+    dropped_count: int = 0
+    error: Optional[Exception] = None
+
+
+def drive_in_fixed_steps(run: FixedStepRun, simulator: Simulator, clock: SimulatedClock,
+                         controller: Controller, record, seconds: float,
+                         stop_requested: threading.Event) -> None:
+    """Drive like the pipeline, but one step after the other, so that it can be repeated."""
+    detector, on_the_way = LineDetector(), deque()
+    for number in range(1, round(seconds * config.FRAME_RATE) + 1):
+        if stop_requested.is_set():
+            return
+        clock.now = number / config.FRAME_RATE
+        simulator.advance_to(clock.now)
+        on_the_way.append(Frame(number, simulator.take_picture(), clock.now, clock.now))
+        if on_the_way[0].captured_at + config.VIDEO_DELAY > clock.now:
+            continue
+        frame = replace(on_the_way.popleft(), received_at=clock.now)
+        record(frame)
+        detection = detector.detect(frame.image)
+        command = controller.decide(detection, frame.captured_at, clock.now)
+        simulator.send(command)
+        run.results.append(VisionResult(
+            frame.number, frame.captured_at, clock.now, clock.now,
+            controller.used_detection, command, clock.now))
+        if not run.command_changes or run.command_changes[-1][1] != command:
+            run.command_changes.append((clock.now, command))
 
 
 def watch_video(path: Path) -> BenchmarkResult:

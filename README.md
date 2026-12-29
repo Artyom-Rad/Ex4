@@ -112,9 +112,14 @@ Each run gets a folder in `output/`:
 | `turns.csv` | One row for each turn: number, lap, direction, size in degrees, start and end in seconds and in driven cm, and whether the track memory held the speed down before it |
 | `timing.csv` | When each stage finished with each processed frame, and whether it saw the dashed line |
 | `summary.txt` | Line visibility, latency percentiles, dropped frames, turns and laps |
+| `metadata.json` | The settings of the run: mode, board, speeds, delays, noise seed and versions |
 
 Times are in seconds from the first frame. Times in the CSV files are exact, while the
-videos play at a constant 25 frames per second.
+videos play at a constant rate: the one that the camera reports. If the computer is too slow
+for the simulator, its videos get the mean rate that was really reached.
+
+`simulate` follows the real clock, so two runs differ a little. With `--fixed-step` it uses a
+simulated clock and shows no window, and equal runs save equal commands.
 
 ### How it steers
 

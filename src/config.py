@@ -67,6 +67,7 @@ CAMERA_FORWARD = 3.0          # TEMPORARY, from the rear axle to the lens
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 360
 FRAME_RATE = 30.0           # as reported by the camera of the car
+FRAME_RATE_ERROR_MAX = 0.05  # a simulator video that is farther off gets its true rate
 
 # --- Simulated picture -------------------------------------------------------
 # Colors and noise were chosen by eye from the pictures and videos.

@@ -353,3 +353,16 @@ def test_room_has_a_slight_parallax(track, camera):
     assert room_shift(middle, beside) == pytest.approx(expected, abs=4)
     one_cm = camera.render(room_state(track, position_y=track.width / 2 + 1))
     assert abs(room_shift(middle, one_cm)) <= 2
+
+
+def test_commands_after_a_stop_are_ignored():
+    now = [0.0]
+    simulator = Simulator(load_track("4"), clock=lambda: now[0])
+    simulator.send(Command(50, 20))
+    simulator.advance_to(0.5)
+    assert simulator.state.speed > 10
+    now[0] = 0.5
+    simulator.stop()
+    simulator.send(Command(50, 20))
+    simulator.advance_to(2.0)
+    assert simulator.state.speed < 0.1

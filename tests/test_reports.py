@@ -15,7 +15,8 @@ from test_laps import tracked
 from test_overlay import lost_detection, seen_detection
 from test_pipeline import FakeCar, FakeDetection, FakeSource, drive
 from track import load_track
-from video_tools import video_frames, write_video
+from video_files import change_frame_rate, open_video_writer
+from video_tools import count_frames, video_frames, write_video
 
 DRIVE = Command(60, 30)
 SLOW = Command(40, 20)
@@ -228,3 +229,30 @@ def test_latency_lines_without_results_still_report_dropped_frames():
     lines = reports.latency_lines([], 0)
     assert len(lines) == 6
     assert lines[-1] == "Dropped frames: 0"
+
+
+# --- The true frame rate of a video -------------------------------------------
+
+def recorded_at(*moments):
+    return [RecordedFrame(number, moment, moment) for number, moment in enumerate(moments, 1)]
+
+
+@pytest.mark.parametrize("moments, rate", [
+    ((5.0, 5.1, 5.2, 5.3), 10.0), ((), 30.0), ((5.0,), 30.0), ((5.0, 5.0), 30.0)],
+    ids=["ten per second", "no frame", "one frame", "no time between"])
+def test_true_frame_rate(moments, rate):
+    assert reports.true_frame_rate(recorded_at(*moments), 30.0) == pytest.approx(rate)
+
+
+def test_changed_frame_rate_keeps_all_frames(tmp_path):
+    path = tmp_path / "video.mp4"
+    writer = open_video_writer(path, 30.0, (320, 180))
+    for _number in range(12):
+        writer.write(np.full((180, 320, 3), 90, np.uint8))
+    writer.release()
+    change_frame_rate(path, 11.5)
+    video = cv2.VideoCapture(str(path))
+    assert video.get(cv2.CAP_PROP_FPS) == pytest.approx(11.5, abs=0.01)
+    video.release()
+    assert count_frames(path) == 12
+    assert [file.name for file in tmp_path.iterdir()] == ["video.mp4"]

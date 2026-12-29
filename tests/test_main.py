@@ -19,15 +19,17 @@ from car_model import CarState
 from commands import STOP
 from detection import LineDetector
 from fake_camera import FakeCapture
+from frames import Frame
 from link_tools import STOP_PACKET, RecordingLink, UdpReceiver, assert_ends_stopped
+from recorder import VideoRecorder
 from simulator import SimulatedCamera, Simulator
 from track import available_tracks, load_track
 from video_tools import count_frames, video_frames, write_video
 
 VIDEO_FRAMES = 10
 VIDEO_FRAME_RATE = 25.0  # of write_video in video_tools.py
-RUN_FILES = ["frames.csv", "original.mp4", "overlay.mp4", "summary.txt", "timing.csv",
-             "turns.csv"]
+RUN_FILES = ["frames.csv", "metadata.json", "original.mp4", "overlay.mp4", "summary.txt",
+             "timing.csv", "turns.csv"]
 
 
 def parse(monkeypatch, *options):
@@ -90,10 +92,10 @@ def simulation(tmp_path_factory):
         record.sent.append((time.perf_counter(), command))
         real_send(simulator, command)
 
-    def keeping_save_run(run_folder, recorder, pipeline, controller, more_lines):
+    def keeping_save_run(run_folder, recorder, pipeline, controller, more_lines, **options):
         record.pipeline, record.controller = pipeline, controller
         record.arrival_times = {frame.number: frame.received_at for frame in recorder.frames}
-        real_save_run(run_folder, recorder, pipeline, controller, more_lines)
+        real_save_run(run_folder, recorder, pipeline, controller, more_lines, **options)
 
     output = tmp_path_factory.mktemp("simulation")
     printed = io.StringIO()
@@ -387,7 +389,7 @@ def test_tables_are_saved_even_if_the_video_cannot_be_written(monkeypatch, tmp_p
         main.simulate(parse(monkeypatch, "simulate", "--seconds", "0.6", "--no-window"))
     folder = next(tmp_path.glob("*_board_2"))
     assert {path.name for path in folder.iterdir()} == {
-        "frames.csv", "summary.txt", "timing.csv", "turns.csv"}
+        "frames.csv", "metadata.json", "summary.txt", "timing.csv", "turns.csv"}
 
 
 def test_second_ctrl_c_while_saving_is_ignored(monkeypatch, tmp_path):
@@ -771,3 +773,33 @@ def test_steering_test_without_send_opens_no_socket(monkeypatch, capsys):
     printed = capsys.readouterr().out
     assert "Dry run: nothing is sent to the car" in printed
     assert "none was sent" in printed
+
+
+# --- Saving, whatever happens -------------------------------------------------
+
+def test_run_is_saved_if_the_windows_cannot_be_closed(monkeypatch, tmp_path):
+    def failing_close():
+        raise cv2.error("no windows")
+
+    monkeypatch.setattr(config, "OUTPUT_FOLDER", tmp_path)
+    monkeypatch.setattr(main, "show", lambda window_name, picture: time.sleep(0.03) is None)
+    monkeypatch.setattr(cv2, "destroyAllWindows", failing_close)
+    with pytest.raises(cv2.error):
+        main.simulate(parse(monkeypatch, "simulate", "--seconds", "0.6"))
+    saved_run(tmp_path)
+
+
+@pytest.mark.parametrize("is_simulated", [True, False], ids=["simulator", "real car"])
+def test_only_a_simulator_video_is_written_again(monkeypatch, tmp_path, is_simulated):
+    """All frame times are twice as far apart as the video says."""
+    changed = []
+    monkeypatch.setattr(main, "change_frame_rate", lambda path, rate: changed.append(rate))
+    recorder = VideoRecorder(tmp_path / "original.mp4", config.FRAME_RATE)
+    picture = np.full((config.FRAME_HEIGHT, config.FRAME_WIDTH, 3), 90, np.uint8)
+    for number in range(1, 7):
+        moment = 2 * number / config.FRAME_RATE
+        recorder.add(Frame(number, picture, moment, moment))
+    main.save_run(tmp_path, recorder, main.FixedStepRun(), Controller(), [],
+                  is_simulated=is_simulated)
+    assert changed == ([pytest.approx(config.FRAME_RATE / 2)] if is_simulated else [])
+    assert count_frames(tmp_path / "overlay.mp4") == 6

@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import json
+import platform
 import time
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import Union
 
 import cv2
 import numpy as np
 
 import config
 import reports
-from benchmark import run_benchmark
+from benchmark import FixedStepRun, SimulatedClock, drive_in_fixed_steps, run_benchmark
 from car_link import CarLink, DryRunLink, UdpLink
 from controller import Controller
 from detection import LineDetector
@@ -26,8 +29,9 @@ from shutdown import stop_request
 from simulator import Simulator, draw_car_on_board
 from sources import CarCamera, RecordedVideo
 from steering_test import find_steering_ends
-from track import available_tracks, load_track
-from video_files import check_shape, open_video, open_video_writer, read_frames, video_size
+from track import Track, available_tracks, load_track
+from video_files import (change_frame_rate, check_shape, open_video, open_video_writer,
+                         read_frames, video_size)
 
 SIMULATOR_WINDOW = "Simulator: board and car camera (any key stops)"
 CAMERA_WINDOW = "Car camera (ANY KEY STOPS THE CAR)"
@@ -46,6 +50,9 @@ def parse_arguments() -> argparse.Namespace:
     simulate_mode.add_argument("--seconds", type=duration_value, default=30.0)
     add_speed_options(simulate_mode)
     simulate_mode.add_argument("--no-window", action="store_true")
+    simulate_mode.add_argument(
+        "--fixed-step", action="store_true",
+        help="use a simulated clock, so that equal runs give equal commands (no window)")
     simulate_mode.set_defaults(run=simulate)
 
     drive_mode = modes.add_parser(
@@ -127,6 +134,26 @@ def create_run_folder(run_name: str) -> Path:
     return folder
 
 
+def save_metadata(run_folder: Path, arguments: argparse.Namespace, frame_rate: float) -> None:
+    """Save the settings of a run, before it starts, so that it can be understood later."""
+    settings = {name: value if isinstance(value, (bool, int, float, str)) else str(value)
+                for name, value in vars(arguments).items()
+                if name != "run" and value is not None}
+    settings.update({
+        "camera_frame_rate": frame_rate,
+        "video_delay": config.VIDEO_DELAY,
+        "command_delay": config.COMMAND_DELAY,
+        "speed_limit": config.SPEED_LIMIT,
+        "python": platform.python_version(),
+        "opencv": cv2.__version__,
+        "numpy": np.__version__,
+    })
+    if arguments.mode == "simulate":
+        settings["noise_seed"] = config.NOISE_SEED
+    (run_folder / "metadata.json").write_text(json.dumps(settings, indent=2) + "\n",
+                                              encoding="utf-8")
+
+
 def show(window_name: str, picture: np.ndarray) -> bool:
     """Show a picture. False if the user pressed any key or closed the window.
 
@@ -153,8 +180,11 @@ def warm_up() -> None:
 
 
 def simulate(arguments: argparse.Namespace) -> None:
-    warm_up()
     track = load_track(arguments.board)
+    if arguments.fixed_step:
+        simulate_in_fixed_steps(arguments, track)
+        return
+    warm_up()
     simulator = Simulator(track)
     board = track.draw()
 
@@ -165,12 +195,33 @@ def simulate(arguments: argparse.Namespace) -> None:
                               interpolation=cv2.INTER_AREA)
         return show(SIMULATOR_WINDOW, np.hstack([top_view, camera_picture]))
 
-    def simulator_lines() -> list:
-        return [f"Times the car left the lane: {simulator.left_lane_count}",
-                f"Full laps inside the lane: {simulator.lap_count}"]
-
     run_autonomously(arguments, f"board_{track.name}", simulator, config.FRAME_RATE, simulator,
-                     show_board_and_camera, simulator_lines)
+                     show_board_and_camera, lambda: simulator_lines(simulator))
+
+
+def simulator_lines(simulator: Simulator) -> list:
+    return [f"Times the car left the lane: {simulator.left_lane_count}",
+            f"Full laps inside the lane: {simulator.lap_count}"]
+
+
+def simulate_in_fixed_steps(arguments: argparse.Namespace, track: Track) -> None:
+    """The computer has as much time as it needs, so this says nothing about its speed."""
+    clock, run = SimulatedClock(), FixedStepRun()
+    simulator = Simulator(track, clock=clock)
+    controller = Controller(arguments.turn_speed, arguments.straight_speed)
+    run_folder = create_run_folder(f"board_{track.name}")
+    save_metadata(run_folder, arguments, config.FRAME_RATE)
+    recorder = VideoRecorder(run_folder / "original.mp4", config.FRAME_RATE)
+    with stop_request() as stop_requested:
+        try:
+            drive_in_fixed_steps(run, simulator, clock, controller, recorder.add,
+                                 arguments.seconds, stop_requested)
+        except Exception as error:
+            run.error = error
+            raise
+        finally:
+            save_run(run_folder, recorder, run, controller, simulator_lines(simulator),
+                     is_simulated=True)
 
 
 def drive_car(arguments: argparse.Namespace) -> None:
@@ -235,6 +286,7 @@ def run_autonomously(arguments: argparse.Namespace, run_name: str, source, frame
                      car, show_picture, result_lines) -> None:
     """Drive until the time is over, the source ends or the user quits. Then save."""
     run_folder = create_run_folder(run_name)
+    save_metadata(run_folder, arguments, frame_rate)
     detector, overlay = LineDetector(), Overlay()
     is_recorded = isinstance(source, RecordedVideo)
     controller = Controller(arguments.turn_speed, arguments.straight_speed,
@@ -259,14 +311,19 @@ def run_autonomously(arguments: argparse.Namespace, run_name: str, source, frame
                         overlay.draw(image, detection, pipeline.last_command))
         finally:
             pipeline.stop()
-            cv2.destroyAllWindows()
-            save_run(run_folder, recorder, pipeline, controller, result_lines())
+            try:
+                # An OpenCV without windows cannot even close them.
+                if not arguments.no_window:
+                    cv2.destroyAllWindows()
+            finally:
+                save_run(run_folder, recorder, pipeline, controller, result_lines(),
+                         is_simulated=isinstance(source, Simulator))
     if pipeline.error is not None:
         raise pipeline.error
 
 
-def save_run(run_folder: Path, recorder: VideoRecorder, pipeline: Pipeline,
-             controller: Controller, more_lines: list) -> None:
+def save_run(run_folder: Path, recorder: VideoRecorder, pipeline: Union[Pipeline, FixedStepRun],
+             controller: Controller, more_lines: list, *, is_simulated: bool) -> None:
     """Save the files of a run. Tables and videos do not depend on each other."""
     print("Saving, please wait")
     frame_reports = reports.report_frames(
@@ -275,14 +332,22 @@ def save_run(run_folder: Path, recorder: VideoRecorder, pipeline: Pipeline,
         save_tables(run_folder, recorder, pipeline, controller, frame_reports, more_lines)
     finally:
         recorder.close()
-    if recorder.frames:
-        reports.write_overlay_video(run_folder / "original.mp4", run_folder / "overlay.mp4",
-                                    frame_reports)
+    # A slow computer takes fewer pictures in the simulator. The video of the real car is
+    # never written again, because that costs some quality.
+    try:
+        true_rate = reports.true_frame_rate(recorder.frames, config.FRAME_RATE)
+        if is_simulated and abs(true_rate / config.FRAME_RATE - 1) > config.FRAME_RATE_ERROR_MAX:
+            change_frame_rate(run_folder / "original.mp4", true_rate)
+    finally:
+        if recorder.frames:
+            reports.write_overlay_video(run_folder / "original.mp4", run_folder / "overlay.mp4",
+                                        frame_reports)
     print(f"Saved in {run_folder}")
 
 
-def save_tables(run_folder: Path, recorder: VideoRecorder, pipeline: Pipeline,
-                controller: Controller, frame_reports: list, more_lines: list) -> None:
+def save_tables(run_folder: Path, recorder: VideoRecorder,
+                pipeline: Union[Pipeline, FixedStepRun], controller: Controller,
+                frame_reports: list, more_lines: list) -> None:
     turns = controller.lap_tracker.turns
     run_start = recorder.frames[0].captured_at if recorder.frames else 0.0
     reports.write_timing(run_folder / "timing.csv", pipeline.results, run_start)

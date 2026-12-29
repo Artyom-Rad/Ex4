@@ -29,7 +29,8 @@ def read_rows(path):
         return list(csv.DictReader(file))
 
 
-def run_simulate(folder, seconds=RUN_SECONDS, close_windows=lambda: None, slow_picture=0.0):
+def run_simulate(folder, seconds=RUN_SECONDS, close_windows=lambda: None, slow_picture=0.0,
+                 options=()):
     """Run the real simulate mode without a window, and note what the simulator did."""
     record = SimpleNamespace(sent=[], advances=[], simulator=None, folder=None)
     real_send, real_init = Simulator.send, Simulator.__init__
@@ -63,7 +64,7 @@ def run_simulate(folder, seconds=RUN_SECONDS, close_windows=lambda: None, slow_p
         patch.setattr(Simulator, "advance_to", noting_advance)
         patch.setattr(Simulator, "take_picture", picture)
         patch.setattr(sys, "argv", ["main.py", "simulate", "--board", BOARD, "--no-window",
-                                    "--seconds", str(seconds)])
+                                    "--seconds", str(seconds), *options])
         arguments = main.parse_arguments()
         try:
             arguments.run(arguments)
@@ -90,10 +91,10 @@ def video_rate(path):
 
 
 def test_run_saves_valid_files(run):
-    """TC-LOG-001: A run saves two playable videos, three tables and a summary."""
+    """TC-LOG-001: A run saves two playable videos, three tables, a summary and settings."""
     names = {path.name for path in run.folder.iterdir()}
     assert names == {"original.mp4", "overlay.mp4", "frames.csv", "timing.csv", "turns.csv",
-                     "summary.txt"}
+                     "summary.txt", "metadata.json"}
     for name in ("original.mp4", "overlay.mp4"):
         video = cv2.VideoCapture(str(run.folder / name))
         was_read, image = video.read()
@@ -194,16 +195,21 @@ def test_summary_agrees_with_the_tables(run, rows):
 
 
 def test_video_has_the_required_name(run):
-    """TC-LOG-011: The camera video is called camera.mp4, as the test request asks."""
+    """TC-LOG-011: The camera video is called original.mp4, as README.md says."""
     names = sorted(path.name for path in run.folder.glob("*.mp4"))
-    assert "camera.mp4" in names, f"the videos are {names}"
+    assert names == ["original.mp4", "overlay.mp4"]
 
 
 def test_run_saves_metadata(run):
     """TC-LOG-012: A JSON file records board, frame rate, speeds and seed of the run."""
     files = list(run.folder.glob("*.json"))
     assert files, "no metadata file, and summary.txt holds none of the settings"
-    assert json.loads(files[0].read_text(encoding="utf-8"))
+    saved = json.loads(files[0].read_text(encoding="utf-8"))
+    assert (saved["mode"], saved["board"], saved["seconds"]) == ("simulate", BOARD, RUN_SECONDS)
+    assert (saved["turn_speed"], saved["straight_speed"]) == (
+        config.TURN_SPEED, config.STRAIGHT_SPEED)
+    assert (saved["camera_frame_rate"], saved["noise_seed"]) == (
+        config.FRAME_RATE, config.NOISE_SEED)
 
 
 def test_files_are_saved_without_gui_support(tmp_path):

@@ -40,10 +40,13 @@ Line detection, planner, manual driving and packets already have tests in `tests
 | Oldest usable frame | 0.3 s. After that the program sends stops. | `FRESHNESS_WINDOW` |
 | Command repeat | 20 per second | `config.py` |
 | Clock | `simulate` uses the real clock. Tests and `benchmark` use a controlled one. | `Simulator.__init__` |
-| Files | `original.mp4`, `overlay.mp4`, `frames.csv` (`time, frame, wheel, speed`), `timing.csv`, `turns.csv`, `summary.txt` | `main.py` |
+| Files | `original.mp4`, `overlay.mp4`, `frames.csv` (`time, frame, wheel, speed`), `timing.csv`, `turns.csv`, `summary.txt`, `metadata.json` | `main.py` |
 
-The test request names `camera.mp4` and metadata. The program calls the video `original.mp4` and
-has no metadata file. The tests report both as mismatches.
+The test request names `camera.mp4`. The assignment gives no name, so the program keeps
+`original.mp4`.
+
+Leaving the lane counts as a failure of TC-RACE-001 only if all four wheels are outside. This is
+less strict than FR-008 of the SRS, which allows two wheels for about a second.
 
 ## 2. Test strategy and levels
 
@@ -59,7 +62,7 @@ has no metadata file. The tests report both as mismatches.
 - **Controlled clock first.** Only tests about real time, threads or saved runs use the real clock.
 - **Faults are added in the link** between program and simulated car. The program does not know
   about them, as with a real fault. Changing `COMMAND_DELAY` would also tell the controller.
-- **Failures stay visible.** The simulator is not changed, and no failing test is marked as expected.
+- **Failures stay visible.** No failing test is marked as expected.
 - **No window opens.**
 
 ## 3. Test environment

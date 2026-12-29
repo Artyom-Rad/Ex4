@@ -22,7 +22,7 @@ def test_largest_wheel_angles_of_the_measured_car():
 
 @pytest.mark.parametrize("given, expected", [
     (-1000.0, 0.0), (-0.1, 0.0), (0.0, 0.0), (37.5, 37.5),
-    (100.0, 100.0), (100.1, 100.0), (math.inf, 100.0), (-math.inf, 0.0),
+    (100.0, 100.0), (100.1, 100.0),
 ])
 def test_command_is_limited_to_the_scale(given, expected):
     command = Command(given, given)
@@ -35,14 +35,12 @@ def test_large_angle_still_gives_a_legal_command():
     assert Command(steering_from_degrees(-180.0), 50).steering == config.STEERING_MIN
 
 
-@pytest.mark.parametrize("steering, speed", [(math.nan, 50.0), (50.0, math.nan)])
-def test_not_a_number_never_becomes_part_of_a_command(steering, speed):
-    try:
-        command = Command(steering, speed)
-    except ValueError:
-        return  # rejecting the value is also acceptable
-    assert 0.0 <= command.steering <= 100.0
-    assert 0.0 <= command.speed <= 100.0
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_value_that_is_not_finite_is_refused(bad):
+    with pytest.raises(ValueError):
+        Command(bad, 50.0)
+    with pytest.raises(ValueError):
+        Command(50.0, bad)
 
 
 @pytest.mark.parametrize("steering, speed", [(None, 50), (50, "fast")])

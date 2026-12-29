@@ -222,10 +222,10 @@ the results are in [test-report.md](test-report.md).
 
 ## 1. Unit and sanity (race requirement)
 
-### TC-RACE-001: The car drives one full lap in a minute without leaving the lane
+### TC-RACE-001: The car drives one full lap in a minute, never with all four wheels outside
 
 - **Test ID**: TC-RACE-001
-- **Title**: The car drives one full lap in a minute without leaving the lane
+- **Title**: The car drives one full lap in a minute, never with all four wheels outside
 - **Category**: 1. Unit and sanity (race requirement)
 - **Priority**: Critical
 - **Objective**: Check the main requirement of the assignment.
@@ -233,8 +233,8 @@ the results are in [test-report.md](test-report.md).
 - **Inputs/Parameters**: All boards, default speed 20
 - **Step-by-Step Procedure**:
   1. Drive until one lap is done or 60 s are over.
-  2. Count departures of the lane.
-- **Expected Result**: One lap in under 60 s with no departure.
+  2. Count the wheels outside the lane in every frame.
+- **Expected Result**: One lap in under 60 s, and in no frame all four wheels are outside.
 - **Automation Status**: Automated, `tests/test_sanity_unit.py::test_autonomous_lap_inside_the_lane` (markers: integration, unit)
 
 ## 2. Road dimensions and geometry
@@ -885,10 +885,10 @@ the results are in [test-report.md](test-report.md).
 
 ## 7. Logging accuracy and integrity
 
-### TC-LOG-001: A run saves two playable videos, three tables and a summary
+### TC-LOG-001: A run saves two playable videos, three tables, a summary and settings
 
 - **Test ID**: TC-LOG-001
-- **Title**: A run saves two playable videos, three tables and a summary
+- **Title**: A run saves two playable videos, three tables, a summary and settings
 - **Category**: 7. Logging accuracy and integrity
 - **Priority**: Critical
 - **Objective**: Check that a run leaves all its files.
@@ -897,7 +897,7 @@ the results are in [test-report.md](test-report.md).
 - **Step-by-Step Procedure**:
   1. List the files.
   2. Read a frame of each video.
-- **Expected Result**: `original.mp4`, `overlay.mp4`, `frames.csv`, `timing.csv`, `turns.csv`, `summary.txt`. Videos are 640 x 360.
+- **Expected Result**: `original.mp4`, `overlay.mp4`, `frames.csv`, `timing.csv`, `turns.csv`, `summary.txt`, `metadata.json`. Videos are 640 x 360.
 - **Automation Status**: Automated, `tests/test_logging.py::test_run_saves_valid_files` (markers: integration)
 
 ### TC-LOG-002: frames.csv has one row for each frame of both videos
@@ -1030,18 +1030,18 @@ the results are in [test-report.md](test-report.md).
 - **Expected Result**: All equal, and no error.
 - **Automation Status**: Automated, `tests/test_logging.py::test_summary_agrees_with_the_tables` (markers: integration)
 
-### TC-LOG-011: The camera video is called camera.mp4, as the test request asks
+### TC-LOG-011: The camera video is called original.mp4, as README.md says
 
 - **Test ID**: TC-LOG-011
-- **Title**: The camera video is called camera.mp4, as the test request asks
+- **Title**: The camera video is called original.mp4, as README.md says
 - **Category**: 7. Logging accuracy and integrity
 - **Priority**: Low
-- **Objective**: Check the file name from the test request.
+- **Objective**: Check the file name. The assignment asks for the original video, without a name.
 - **Preconditions**: One 2.5 s run of `simulate --board 2 --no-window` in a temporary folder.
 - **Inputs/Parameters**: None
 - **Step-by-Step Procedure**:
   1. List the videos.
-- **Expected Result**: `camera.mp4` exists.
+- **Expected Result**: `original.mp4` and `overlay.mp4`.
 - **Automation Status**: Automated, `tests/test_logging.py::test_video_has_the_required_name` (markers: integration)
 
 ### TC-LOG-012: A JSON file records board, frame rate, speeds and seed of the run
@@ -1055,7 +1055,7 @@ the results are in [test-report.md](test-report.md).
 - **Inputs/Parameters**: None
 - **Step-by-Step Procedure**:
   1. Look for a JSON file.
-- **Expected Result**: It exists and can be read.
+- **Expected Result**: It exists, with the right mode, board, time, speeds, frame rate and seed.
 - **Automation Status**: Automated, `tests/test_logging.py::test_run_saves_metadata` (markers: integration)
 
 ### TC-LOG-013: --no-window saves the run with an OpenCV that has no windows
@@ -1105,15 +1105,15 @@ the results are in [test-report.md](test-report.md).
 - **Expected Result**: `frames.csv` and `original.mp4` equal in every byte.
 - **Automation Status**: Automated, `tests/test_edge_cases.py::test_same_drive_gives_the_same_files` (markers: integration)
 
-### TC-REP-003: Two runs of the simulate mode with equal options save equal commands
+### TC-REP-003: Two runs of simulate --fixed-step with equal options save equal commands
 
 - **Test ID**: TC-REP-003
-- **Title**: Two runs of the simulate mode with equal options save equal commands
+- **Title**: Two runs of simulate --fixed-step with equal options save equal commands
 - **Category**: 8. Edge cases: reproducibility
 - **Priority**: Medium
 - **Objective**: The same for the program as a user starts it.
-- **Preconditions**: Real clock.
-- **Inputs/Parameters**: `simulate` twice, 1.5 s
+- **Preconditions**: The simulated clock of `--fixed-step`. The normal mode follows the real clock.
+- **Inputs/Parameters**: `simulate --fixed-step` twice, 1.5 s
 - **Step-by-Step Procedure**:
   1. Compare wheel and speed of the first 40 rows.
 - **Expected Result**: No difference.

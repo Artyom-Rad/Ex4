@@ -40,6 +40,25 @@ def read_frames(video: cv2.VideoCapture):
         has_frame, image = video.read()
 
 
+def change_frame_rate(path: Path, frame_rate: float) -> None:
+    """Write a video again so that it plays at another rate, with the same frames."""
+    changed_path = path.with_name(f"{path.stem}_changed{path.suffix}")
+    try:
+        video = open_video(path)
+        try:
+            writer = open_video_writer(changed_path, frame_rate, video_size(video))
+            try:
+                for _frame_time, image in read_frames(video):
+                    writer.write(image)
+            finally:
+                writer.release()
+        finally:
+            video.release()
+        changed_path.replace(path)
+    finally:
+        changed_path.unlink(missing_ok=True)  # left over only after an error
+
+
 def open_video_writer(path: Path, frame_rate: float, size: tuple) -> cv2.VideoWriter:
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*VIDEO_CODEC), frame_rate, size)
     if not writer.isOpened():

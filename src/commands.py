@@ -18,8 +18,9 @@ class Command:
     speed: float
 
     def __post_init__(self):
-        if math.isnan(self.steering) or math.isnan(self.speed):
-            raise ValueError("steering and speed must be numbers")
+        # Infinity is an error in a calculation, so it must not become full speed.
+        if not (math.isfinite(self.steering) and math.isfinite(self.speed)):
+            raise ValueError("steering and speed must be finite numbers")
         steering = min(max(self.steering, config.STEERING_MIN), config.STEERING_MAX)
         speed = min(max(self.speed, config.SPEED_STOP), config.SPEED_MAX)
         object.__setattr__(self, "steering", steering)

@@ -106,3 +106,19 @@ The rows for 300 and 500 ms come from a single separate trial, not from a test c
    (D-05 to D-07).
 6. Add a fixed-step option to `simulate`, as `benchmark` has (D-09).
 7. Run `python -m pytest -m hardware` and `python -m pytest -m slow` on the Windows PC.
+
+## Update, 29 December 2026: fixes after this report
+
+The results above describe commit `297657e`. Since then:
+
+| No. | State |
+|---|---|
+| D-01 | The rule of TC-RACE-001 was changed: it fails only if all four wheels are outside. The drive itself is the same, with up to 3 wheels outside on board 1. |
+| D-02 | Fixed: a run is saved even if closing the windows fails. |
+| D-03 | Fixed: a simulator video gets the mean rate that was reached. Videos of the real car are not written again. |
+| D-05, D-07, D-10 | Fixed: `Simulator.send` checks the type, `stop()` ends the drive, and infinity is refused. |
+| D-06 | Open. Whether the real car stops without commands is not measured yet (see `race-day.md`), so the simulator must not claim it. |
+| D-08 | Fixed: `metadata.json`. |
+| D-09 | Fixed with `simulate --fixed-step`. The normal mode still follows the real clock. |
+| D-11 | No defect: the assignment gives no file name. The test expects `original.mp4`. |
+| D-13 | Fixed in the README. |

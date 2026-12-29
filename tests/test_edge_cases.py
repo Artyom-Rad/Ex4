@@ -74,13 +74,15 @@ def test_same_drive_gives_the_same_files(track, tmp_path):
 
 @pytest.mark.integration
 def test_simulate_mode_repeats_itself(tmp_path):
-    """TC-REP-003: Two runs of the simulate mode with equal options save equal commands."""
+    """TC-REP-003: Two runs of simulate --fixed-step with equal options save equal commands."""
     tables = []
     for name in ("first", "second"):
         (tmp_path / name).mkdir()
-        record = run_simulate(tmp_path / name, 1.5)
+        record = run_simulate(tmp_path / name, 1.5, options=["--fixed-step"])
         rows = read_rows(record.folder / "frames.csv")[:40]
         tables.append([(row["wheel"], row["speed"]) for row in rows])
+    assert len(tables[0]) == 40
+    assert any(speed != "0.0" for _wheel, speed in tables[0])
     different = sum(first != second for first, second in zip(*tables))
     assert different == 0, f"{different} of {len(tables[0])} rows differ between the two runs"
 

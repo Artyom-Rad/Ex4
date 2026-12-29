@@ -67,6 +67,13 @@ def write_frames(path: Path, recorded: list, frame_reports: list) -> None:
     ))
 
 
+def true_frame_rate(recorded: list, expected: float) -> float:
+    """The mean rate at which the frames were taken, or the expected one without a time."""
+    if len(recorded) < 2 or recorded[-1].captured_at <= recorded[0].captured_at:
+        return expected
+    return (len(recorded) - 1) / (recorded[-1].captured_at - recorded[0].captured_at)
+
+
 def write_turns(path: Path, turns: list, start: float) -> None:
     header = ("turn", "lap", "direction", "degrees", "start_time", "end_time",
               "start_distance_cm", "end_distance_cm", "slowed_by_memory")

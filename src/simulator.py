@@ -152,6 +152,7 @@ class Simulator:
         self._was_in_lane = True
         self._command = STOP
         self._sent_commands = deque()
+        self._is_stopped = False  # after stop() the drive is over
         self._frames_on_the_way = deque()
         self._lock = threading.Lock()
 
@@ -161,11 +162,18 @@ class Simulator:
 
     def send(self, command: Command) -> None:
         """Accept a command. The car reacts to it after the command delay."""
+        if not isinstance(command, Command):
+            raise TypeError(f"expected a Command, got {command!r}")
         with self._lock:
-            self._sent_commands.append((self._clock() + config.COMMAND_DELAY, command))
+            if not self._is_stopped:
+                self._sent_commands.append((self._clock() + config.COMMAND_DELAY, command))
 
     def stop(self) -> None:
-        self.send(STOP)
+        """End the drive. Commands that are sent after this are ignored."""
+        with self._lock:
+            # In one step, so that no command of another thread can follow the stop.
+            self._sent_commands.append((self._clock() + config.COMMAND_DELAY, STOP))
+            self._is_stopped = True
 
     def read(self) -> Frame:
         """Wait for the next frame to arrive over the simulated video link."""
