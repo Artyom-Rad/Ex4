@@ -55,31 +55,48 @@ class Controller:
         self._last_time = None
         self._last_captured_at = None
         self._any_line_seen_at = -math.inf
+        self.used_detection = None  # the newest one, without false dashes
+        self._outside_since = None  # when the car left the lane, None while it is inside
+        self._outside_frames = 0  # frames in a row in which it seemed to be outside
+        self._lane_frames = 0  # frames in a row that looked like our lane
+        self._has_given_up = False  # it did not find back to the lane
 
     def decide(self, detection: Detection, captured_at: float, now: float) -> Command:
         """The command for a frame that was taken at one time and is handled now."""
         self._add_stop_after_gap(now)
+        if (self._last_time is not None
+                and captured_at - self._last_captured_at > config.BLIND_TURN_TIME):
+            # Nobody knows where the car is after a long gap.
+            self._outside_since, self._outside_frames, self._lane_frames = None, 0, 0
         self._last_time, self._last_captured_at = now, captured_at
         self._motion.advance_to(now)
         self._correct_motion(detection, captured_at)
         self.lap_tracker.update(now, self._motion.state_at(now))
         seen_from = self._motion.state_at(captured_at)
+        self._map.forget_old(captured_at)
+        self._note_lane(detection, seen_from, captured_at)
+        if self._lane_frames < config.SURE_FRAMES:
+            detection = self._map.without_false_dashes(detection, seen_from)
+        self.used_detection = detection
         drive_from = self._motion.advance_to(now + config.COMMAND_DELAY)
 
         if detection.sees_dashed_line or detection.sees_borders:
             self._any_line_seen_at = captured_at
-        is_turning = self._is_turning(now, drive_from)
+        is_turning = abs(self._turned_degrees(now, drive_from)) > config.TURNING_DEGREES
         self.state = self._next_state(detection, captured_at, is_turning)
         if self.state is DrivingState.FOLLOW:
             self._is_line_in_turn = is_turning or _bend(detection) > config.TURN_ANGLE
             self._line_seen_at = captured_at
-        self._map.add(detection, seen_from, captured_at,
-                      uses_lane=self.state is DrivingState.ALIGN)
+        if not self._has_given_up:
+            is_in_lane = self._outside_since is None
+            self._map.add(detection, seen_from, captured_at,
+                          uses_lane=self.state is DrivingState.ALIGN and is_in_lane)
         speed = self._choose_speed(detection)
         # A stopping car keeps its steering, so that it does not roll out of a turn.
         if self.state is not DrivingState.STOPPED:
             self._steering = self._planner.plan(self._map, drive_from, speed,
-                                                self._motion.speed_factor)
+                                                self._motion.speed_factor,
+                                                self._side_to_finish(now, drive_from))
         command = Command(self._steering, speed)
         self._motion.add_command(now, command)
         return command
@@ -90,6 +107,27 @@ class Controller:
                                            captured_at, self._motion.state_at(captured_at).speed)
         if measured is not None:
             self._motion.correct(measured)
+
+    def _note_lane(self, detection: Detection, seen_from: CarState, captured_at: float) -> None:
+        """Keep track of whether the car is in the lane, and give up if it cannot return.
+
+        One frame can be wrong, so several in a row have to agree.
+        """
+        self._lane_frames = self._lane_frames + 1 if detection.looks_like_lane else 0
+        if self._lane_frames >= config.SURE_FRAMES:
+            self._outside_frames, self._outside_since = 0, None
+            self._has_given_up = False
+            return
+        is_outside = self._map.is_outside(seen_from)
+        if is_outside:
+            self._outside_frames += 1
+            if self._outside_since is None and self._outside_frames >= config.SURE_FRAMES:
+                self._outside_since = captured_at
+        elif is_outside is not None:
+            self._outside_frames, self._outside_since = 0, None
+        if (self._outside_since is not None
+                and captured_at - self._outside_since > config.OUTSIDE_TIME_MAX):
+            self._has_given_up = True
 
     def _add_stop_after_gap(self, now: float) -> None:
         """The pipeline stops the car when the newest frame gets too old."""
@@ -115,13 +153,22 @@ class Controller:
         distance = self.lap_tracker.distance_to_remembered_turn()
         return distance is not None and distance < config.BRAKING_DISTANCE
 
-    def _is_turning(self, now: float, drive_from: CarState) -> bool:
+    def _turned_degrees(self, now: float, drive_from: CarState) -> float:
+        """How far the car has turned in the last moment, positive to the right."""
         earlier = self._motion.state_at(now - config.TURNING_WINDOW)
-        change = math.degrees(abs(drive_from.heading - earlier.heading))
-        return change > config.TURNING_DEGREES
+        return math.degrees(drive_from.heading - earlier.heading)
+
+    def _side_to_finish(self, now: float, drive_from: CarState) -> float:
+        """The side of a turn that is finished without the line: -1, 1, or 0 for none."""
+        turned = self._turned_degrees(now, drive_from)
+        if self.state is DrivingState.FINISH_TURN and abs(turned) > config.TURNING_DEGREES:
+            return math.copysign(1.0, turned)
+        return 0.0
 
     def _next_state(self, detection: Detection, captured_at: float,
                     is_turning: bool) -> DrivingState:
+        if self._has_given_up:
+            return DrivingState.STOPPED
         if detection.reaches_dashed_line:
             return DrivingState.FOLLOW
         if captured_at - self._any_line_seen_at > config.BLIND_TURN_TIME:

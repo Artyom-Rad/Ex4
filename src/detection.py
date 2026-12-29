@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Optional
+from functools import partial
+from typing import Callable, Optional
 
 import cv2
 import numpy as np
@@ -71,6 +72,8 @@ class Detection:
     # For measuring the motion: line pixels close to the car, and the room above the horizon.
     motion_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
     room: Optional[np.ndarray] = None
+    # Finds the lane and border_ahead without the dashes. Called only if it is needed.
+    walk_between_borders: Callable = lambda: ([], None)
 
     @property
     def sees_dashed_line(self) -> bool:
@@ -83,8 +86,28 @@ class Detection:
                 and np.linalg.norm(self.dashes[0].near) <= config.REACHED_DISTANCE)
 
     @property
+    def looks_like_lane(self) -> bool:
+        """True if dashes close to the car lie between two borders."""
+        narrowest, widest = config.LANE_WIDTHS
+        return self.reaches_dashed_line and any(
+            narrowest <= math.dist(place.left_border, place.right_border) <= widest
+            for place in self.lane
+            if place.left_border is not None and place.right_border is not None)
+
+    @property
     def sees_borders(self) -> bool:
         return bool(self.lane) or self.border_ahead is not None
+
+
+    def with_dashes(self, dashes: list) -> "Detection":
+        """The same picture, if only these dashes belong to our lane."""
+        # The lane was measured along the old dashes, so it is not used any more.
+        lane, border_ahead = self.walk_between_borders()
+        others = replace(self, lane=lane, border_ahead=border_ahead)
+        if not dashes:
+            return replace(others, dashes=[], yellow_line=np.empty((0, 2)), green=None,
+                           orange=None, blue=None, red=None)
+        return replace(others, **_dots(dashes))
 
 
 class GroundView:
@@ -159,21 +182,13 @@ class LineDetector:
             return Detection([], np.empty((0, 2)), None, None, None, None, lane, border_ahead,
                              border_points)
 
-        yellow_line = _yellow_line(dashes)
-        whole_dashes = [dash for dash in dashes
-                        if not dash.is_cut and dash.near[0] <= config.LOOK_AHEAD_LIMIT]
-        next_dash = whole_dashes[0] if whole_dashes else dashes[0]
-        farthest = yellow_line[-1]
+        walk = partial(self._walk_between_borders, border_mask)
         if np.linalg.norm(dashes[0].near) <= config.REACHED_DISTANCE:
             lane, border_ahead = self._find_lane(_line_of_middles(dashes), border_mask), None
         else:
-            lane, border_ahead = self._walk_between_borders(border_mask)
-        sees_beyond_limit = farthest[0] > config.LOOK_AHEAD_LIMIT
-        return Detection(
-            dashes, yellow_line, yellow_line[0], next_dash.near, next_dash.far,
-            farthest if sees_beyond_limit else None,
-            lane, border_ahead, border_points,
-        )
+            lane, border_ahead = walk()
+        return Detection(**_dots(dashes), lane=lane, border_ahead=border_ahead,
+                         border_points=border_points, walk_between_borders=walk)
 
     def _find_line_pixels(self, ground: np.ndarray) -> np.ndarray:
         # An odd size keeps the result centered on the same pixel.
@@ -183,10 +198,10 @@ class LineDetector:
         board = cv2.morphologyEx(ground, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
         # The brightest of blue, green and red is high on white and on pink
         # boards, and low only on dark lines.
-        board_brightness = board.max(axis=2)
+        board_brightness = _brightest_color(board)
         typical_brightness = np.percentile(board_brightness[self._view.is_visible],
                                            config.BOARD_PERCENTILE)
-        is_dark = ground.max(axis=2) < board_brightness * config.LINE_DARKNESS
+        is_dark = _brightest_color(ground) < board_brightness * config.LINE_DARKNESS
         is_on_board = board_brightness > typical_brightness * config.BOARD_BRIGHTNESS
         # Blue ink, such as a start line, absorbs less blue than red.
         kept_light = ground / np.maximum(board, 1).astype(np.float32)
@@ -236,6 +251,7 @@ class LineDetector:
     def _continue_chain(self, first: Dash, others: list, border_mask: np.ndarray) -> list:
         chain = [first]
         remaining = list(others)
+        ends = np.array([(dash.near, dash.far) for dash in remaining]).reshape(-1, 2, 2)
         # Short dashes are drawn at odd angles, so the direction comes from the
         # step between two dashes. Before the second dash it is only a guess.
         direction = STRAIGHT_AHEAD
@@ -243,7 +259,10 @@ class LineDetector:
         while True:
             last = chain[-1]
             options = []
-            for index, candidate in enumerate(remaining):
+            # Most dashes are too far away. Measuring all the gaps at once is much faster.
+            gaps = np.hypot(*(ends - last.far).transpose(2, 0, 1))
+            for index in np.flatnonzero(gaps.min(axis=1, initial=np.inf) <= largest_cost):
+                candidate = remaining[index]
                 for dash in (candidate, candidate.reversed()):
                     cost = _cost_to_continue(last.far, direction, dash,
                                              largest_cost, largest_angle)
@@ -255,6 +274,7 @@ class LineDetector:
                 return chain
             index, dash = min(options, key=lambda option: option[0])[1:]
             remaining.pop(index)
+            ends = np.delete(ends, index, axis=0)
             chain.append(dash)
             direction = _unit(dash.middle - last.middle)
             largest_cost, largest_angle = config.DASH_COST_MAX, config.CHAIN_ANGLE_MAX
@@ -309,6 +329,24 @@ class LineDetector:
         path = start + distances[:, np.newaxis] * side
         hits = self._view.values_at(border_mask, path)
         return path[np.argmax(hits)] if hits.any() else None
+
+
+def _brightest_color(image: np.ndarray) -> np.ndarray:
+    """The largest of blue, green and red in each pixel. Faster than numpy does it."""
+    blue, green, red = cv2.split(image)
+    return cv2.max(cv2.max(blue, green), red)
+
+
+def _dots(dashes: list) -> dict:
+    """The yellow line through the dashes and the four dots on it."""
+    yellow_line = _yellow_line(dashes)
+    whole_dashes = [dash for dash in dashes
+                    if not dash.is_cut and dash.near[0] <= config.LOOK_AHEAD_LIMIT]
+    next_dash = whole_dashes[0] if whole_dashes else dashes[0]
+    farthest = yellow_line[-1]
+    return dict(dashes=dashes, yellow_line=yellow_line, green=yellow_line[0],
+                orange=next_dash.near, blue=next_dash.far,
+                red=farthest if farthest[0] > config.LOOK_AHEAD_LIMIT else None)
 
 
 def _as_dash(points: np.ndarray, is_cut: bool) -> Optional[Dash]:

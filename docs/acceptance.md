@@ -2,8 +2,12 @@
 
 Result for every assignment item and every requirement, as of step 6. Updated
 after the first drives of the real car by itself: one full lap on board #1 and then off the
-track, and the long white board. **The motion measured by the camera has not driven the real
-car yet.** It was checked on the recordings of four drives.
+track, and the long white board. On 28 December it
+drove with the motion measured by the camera: well on the long white board, but it left boards
+#1 and 4. In the evening, after the first
+corrections, it drove a full lap and most of a second one on a printed white board, and then
+left it in a half turn. **The corrections made after that have not driven the real car yet.**
+They were checked in the simulator and on the recordings.
 
 | Result | Meaning |
 |---|---|
@@ -39,7 +43,7 @@ car yet.** It was checked on the recordings of four drives.
 | FR-005 | Manual driving | Partly | Every key gives the right packet. The effect on the car is open. |
 | FR-006 | Screenshot | Pass | Saved in `output/` instead of `assets/`, by the user's decision |
 | FR-007 | Autonomous driving | Simulator | No manual command exists in this mode |
-| FR-008 | Staying on the track | Partly | In the simulator, at speed 20, the car drives 5.9 to 6.4 laps in 60 seconds. On boards 2 and 4 up to two wheels cross the line for up to 0.9 seconds, and on the long white board none. In the left half turn of board #1 all four wheels leave the lane for about one second. This also happens with perfect knowledge of the board, because the turn is narrower than the turning radius of the car. The car comes back by itself. |
+| FR-008 | Staying on the track | Partly | In the simulator, at speed 20, the car drives 5.9 to 6.4 laps in 60 seconds. On boards 2 and 4 up to two wheels cross the line for up to 0.9 seconds, and on the long white board none. In the left half turn of board #1 two to four wheels leave the lane for about one second. This also happens with perfect knowledge of the board, because the turn is narrower than the turning radius of the car. The car comes back by itself. |
 | FR-009 | Lines and board color | Partly | All simulator test frames with a whole dash in view. By eye 58 of 60 real frames of the white board. No real video of a pink board. |
 | FR-010 | Color rules | Pass | Documented in `src/config.py` |
 | FR-011 | Dash sizes | Pass | 1 cm, 7 cm and curved dash |
@@ -47,7 +51,7 @@ car yet.** It was checked on the recordings of four drives.
 | FR-013 | Steering from the planned path | Pass | The planner replaced the slope, approved by the lecturer. The dots are still found and shown. |
 | FR-014 | Left and right turns | Simulator | See FR-008 |
 | FR-015 | Recovery by the border lines | Simulator | On a straight without dashes. A whole board without any dash is not driven to the end. |
-| FR-016 | Finishing a turn without the line | Simulator | Covered dashes in the half turn, and 0.4 seconds without a picture |
+| FR-016 | Finishing a turn without the line | Simulator | 12 cm of dashes covered in the middle of every turn of all boards, and 0.4 seconds without a picture. In the half turns up to four wheels leave the lane for about one second, and the car comes back. |
 | FR-017 | Laps in one minute | Simulator | On the real car the count is an estimate. The phone video decides. |
 | FR-018 | Changing speed | Partly | Slower before turns if the straight speed is higher. Both are 20 by default, because the car almost stalls at 15. Straights up to about 40 cm between two turns are driven at turn speed, so the speed does not drop there. |
 | FR-019 | Turn speed setting | Pass | `--turn-speed` |

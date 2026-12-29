@@ -103,6 +103,15 @@ def test_turn_is_not_continued_when_nothing_is_known():
     assert planner.plan(LocalMap(), MOVING, SPEED) == config.STEERING_CENTER
 
 
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+def test_turn_is_finished_although_the_line_leads_elsewhere(side):
+    """FR-016: without the dashes the line ahead is only a guess."""
+    guess = map_with(line=bend(-side))
+    assert (Planner().plan(guess, MOVING, SPEED) - config.STEERING_CENTER) * side <= 0
+    steering = Planner().plan(guess, MOVING, SPEED, turn_side=side)
+    assert (steering - config.STEERING_CENTER) * side > 0
+
+
 def test_missing_map_is_rejected():
     with pytest.raises(AttributeError):
         Planner().plan(None, MOVING, SPEED)

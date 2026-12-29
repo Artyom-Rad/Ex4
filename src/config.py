@@ -92,6 +92,7 @@ COMMAND_REPEAT_RATE = 20.0  # per second, as in beginner_car_control.py
 FRESHNESS_WINDOW = 0.3      # VIDEO_DELAY, the p99 of vision and command, and 0.05 more
 THREAD_STOP_TIMEOUT = 15.0  # longer than STOP_TIMEOUT and the video timeout
 DECISION_TIME = 0.01        # from starting a decision to sending it, see summary.txt
+WARM_UP_FRAMES = 15         # calculated before a drive, because the first ones are slow
 WAIT_TIMEOUT = 0.1          # how often a waiting thread checks if it must stop
 
 # --- Line detection ----------------------------------------------------------
@@ -162,7 +163,26 @@ MAP_LINE_POINTS_MIN = 4     # a shorter line (one point for each cm) has no dire
 MAP_LINE_BEHIND = 25        # cm of the line that are kept behind the car
 MAP_BEND_LENGTH = 9         # the bend at the end of the line is measured over these cm
 MAP_BEND_RADIUS_MIN = 9.0   # the line is not continued with a tighter bend
-MAP_CONTINUATION = 14       # cm that are added to the end of the line
+# A dash that is really a piece of a border, or lies behind one, is not a dash of our lane.
+# Only borders that were seen from close by can tell this. Far away, dashes run together.
+MAP_SURE_DISTANCE = 18.0    # from the car to the border, when it was seen
+MAP_DASH_TO_BORDER = 1.2    # a true dash is never closer to a border than this, in cm
+MAP_CAR_TO_BORDER = 2.5     # from the middle of a car that is surely in the lane, in cm
+MAP_CROSSING_DISTANCE = 0.7  # a way that comes closer to a border than this crosses it
+# Dashes with a border on both sides, this far from each other, look like our lane.
+LANE_WIDTHS = (8.0, 16.0)
+MAP_LANE_REACH = 14.0       # farther from the line than this, the lane is not known
+MAP_CONTINUATION = 20       # cm that are added to the end of the line
+# The continuation is an arc. Many are tried, and the one that stays between the
+# remembered borders and is most like the end of the line is used.
+MAP_ARC_BENDS = 15          # from the tightest left to the tightest right bend
+MAP_ARC_TURN = 0.5          # a single dash is drawn at an odd angle, by up to this, radians
+MAP_ARC_TURNS = 5
+MAP_ARC_CLEARANCE = 5.0     # closer to a border than this costs, in cm
+MAP_ARC_BEND_WEIGHT = 40.0  # for another bend than the line had, (radians per cm) squared
+MAP_ARC_TURN_WEIGHT = 2.0   # for another direction at its beginning, radians squared
+MAP_ARC_VIEW = 45           # borders in this area around the end of the line are used, in cm
+MAP_ARC_PIXELS_PER_CM = 2
 
 # --- Planner ------------------------------------------------------------------
 # Tuned in the simulator on boards 1, 2 and 4.
@@ -171,8 +191,8 @@ PLAN_DISTANCE = 44.0        # length of a drive. With the measured speeds 36 was
 PLAN_TIME_MAX = 1.6
 PLAN_SPEED_MIN = 8.0        # keeps the drives of a very slow car short, cm per second
 PLAN_STEP = 0.04
-PLAN_VIEW_SIDE = 60         # the borders are looked up in this area to each side
-PLAN_PIXELS_PER_CM = 4
+PLAN_VIEW_SIDE = 50         # the borders are looked up in this area to each side
+PLAN_PIXELS_PER_CM = 3
 PLAN_CLEARANCE = 2.5        # a wheel that is closer to a border than this costs
 PLAN_CROSSING_DISTANCE = 0.25  # a wheel that is closer than this is on the border
 PLAN_CROSSING_COST = 6.0    # for each cm with a wheel on a border
@@ -224,8 +244,13 @@ MOTION_CONTRAST_MIN = 0.25  # how much better the best distance must fit than th
 MOTION_SURPRISE_COST = 0.04  # for each cm away from the expected distance
 
 # --- Estimated motion ---------------------------------------------------------
-MOTION_HISTORY_LENGTH = 200  # steps of SIMULATION_STEP or longer, so at least 2 seconds
+MOTION_STEP = 0.02          # the estimate is calculated in steps of this time
+MOTION_HISTORY_LENGTH = 100  # steps of this time or longer, so at least 2 seconds
 SPEED_GAIN = 0.2            # part of a measured speed error that is corrected at once
+# A measured speed is wrong if it is outside this range of the estimated speed and also of
+# the speed measured before. Dashes look alike, so sometimes the wrong ones are matched.
+SPEED_JUMP_RANGE = (0.5, 1.6)
+SPEED_JUMPS_MAX = 6         # after this many similar ones in a row it is true
 SPEED_FACTOR_GAIN = 0.05    # part that is remembered as a faster or slower car
 SPEED_FACTOR_MIN = 0.4
 SPEED_FACTOR_MAX = 1.6
@@ -243,6 +268,8 @@ LAP_DEGREES = 300.0         # a lap is 360, with room for errors of the estimate
 TURNING_WINDOW = 0.25       # the car is turning if its direction changed in this time
 TURNING_DEGREES = 12.0      # by more than this. A full turn gives 20 to 30 degrees.
 FINISH_TURN_TIME = 1.0      # longest time to finish a turn without the dashed line
+SURE_FRAMES = 3             # frames in a row that must agree if the car is in the lane or not
+OUTSIDE_TIME_MAX = 1.5      # longest time to drive back to the lane before giving up
 BLIND_TURN_TIME = 0.5       # longest time to drive on without any line
 
 # --- Link to the real car -----------------------------------------------------

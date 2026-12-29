@@ -97,7 +97,9 @@ def simulation(tmp_path_factory):
 
     output = tmp_path_factory.mktemp("simulation")
     printed = io.StringIO()
+    main.warm_up()  # done here, so that its frames are not recorded as decisions
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(main, "warm_up", lambda: None)
         patch.setattr(config, "OUTPUT_FOLDER", output)
         patch.setattr(main, "Controller", RecordingController)
         patch.setattr(main, "save_run", keeping_save_run)
@@ -288,6 +290,7 @@ def test_failing_stage_still_saves_the_files_and_raises(monkeypatch, tmp_path):
             raise RuntimeError("detector broke")
         return real_detect(detector, image)
 
+    monkeypatch.setattr(config, "WARM_UP_FRAMES", 0)  # they would be counted too
     monkeypatch.setattr(config, "OUTPUT_FOLDER", tmp_path)
     monkeypatch.setattr(LineDetector, "detect", failing_detect)
     with pytest.raises(RuntimeError, match="detector broke"):
@@ -604,6 +607,8 @@ def test_failing_stage_of_a_drive_still_stops_the_car(monkeypatch, tmp_path,
         return real_detect(detector, image)
 
     capture = use_fake_camera(monkeypatch, tmp_path, straight_picture)
+    # The frames of the warm-up would be counted too, and the drive would never begin.
+    monkeypatch.setattr(config, "WARM_UP_FRAMES", 0)
     monkeypatch.setattr(LineDetector, "detect", failing_detect)
     with UdpReceiver() as receiver:
         send_to(monkeypatch, receiver)

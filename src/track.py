@@ -32,6 +32,7 @@ class Track:
         self.outer_border = np.array(geometry["outer"])
         self.dashes = geometry["dashes"]  # start and end, as distance along center
         self.start_line = geometry["start_line"]  # its two ends, or None
+        self.marks = [np.array(mark) for mark in geometry.get("marks", [])]  # pen strokes
         closed_center = np.vstack([self.center, self.center[:1]])
         segment_lengths = np.linalg.norm(np.diff(closed_center, axis=0), axis=1)
         self._closed_center = closed_center
@@ -84,6 +85,8 @@ class Track:
             margin = config.LINE_WIDTH / 2
             distances = np.linspace(start + margin, end - margin, 20)
             _draw_line(board, self.points_at(distances), closed=False)
+        for mark in self.marks:
+            _draw_line(board, mark, closed=False)
         if self.start_line is not None:
             _draw_start_line(board, *np.array(self.start_line))
         return board

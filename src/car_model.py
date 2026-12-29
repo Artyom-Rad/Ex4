@@ -108,6 +108,14 @@ def _state_between(first: CarState, second: CarState, share: float) -> CarState:
                       for start, end in zip(astuple(first), astuple(second))))
 
 
+def _is_similar(speed: float, other_speed: float) -> bool:
+    """True if a car could have changed between the two speeds in a short time."""
+    lowest, highest = config.SPEED_JUMP_RANGE
+    # Slow speeds are measured too roughly to compare them by a factor.
+    return (lowest * other_speed <= speed <= highest * other_speed
+            or max(speed, other_speed) < config.SPEED_FACTOR_FROM)
+
+
 class MotionEstimate:
     """Estimates the movement of the car from its commands and from its camera.
 
@@ -120,6 +128,9 @@ class MotionEstimate:
         self.state = CarState(0.0, 0.0, 0.0)
         # The real speed compared with the speed that belongs to the command.
         self.speed_factor = 1.0
+        self._measured_speed = 0.0  # the last one that was believed
+        self._jump_count = 0  # similar speeds in a row that were not believed
+        self._jump_speed = 0.0  # the last one of them
         self._time = None
         self._commands = deque([(-math.inf, STOP)])  # time of arrival at the car, command
         self._history = deque(maxlen=config.MOTION_HISTORY_LENGTH)
@@ -132,7 +143,7 @@ class MotionEstimate:
         if self._time is None:
             self._time = end_time
         while self._time < end_time:
-            step = min(config.SIMULATION_STEP, end_time - self._time)
+            step = min(config.MOTION_STEP, end_time - self._time)
             self.state = move_car(self.state, self._command_at(self._time), step,
                                   self.speed_factor)
             self._time += step
@@ -177,6 +188,15 @@ class MotionEstimate:
         """Go a part of the way to the measured speed, because one measurement is noisy."""
         # Compared at the time of the measurement, because the car may be speeding up.
         speed_then = self.state_at(measured.speed_time).speed
+        if not (_is_similar(measured.speed, speed_then)
+                or _is_similar(measured.speed, self._measured_speed)):
+            self._jump_count = (self._jump_count + 1
+                                if _is_similar(measured.speed, self._jump_speed) else 1)
+            self._jump_speed = measured.speed
+            if self._jump_count <= config.SPEED_JUMPS_MAX:
+                return estimated_speed
+        self._jump_count = 0
+        self._measured_speed = measured.speed
         error = measured.speed - speed_then
         if speed_then > config.SPEED_FACTOR_FROM:
             factor = self.speed_factor * (1 + config.SPEED_FACTOR_GAIN * error / speed_then)

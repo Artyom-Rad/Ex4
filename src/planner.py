@@ -41,9 +41,14 @@ class Planner:
         self._last_choice = 0.0
 
     def plan(self, local_map: LocalMap, car: CarState, speed_command: float,
-             speed_factor: float = 1.0) -> float:
-        """The steering, from 0 to 100, with which the best drive begins."""
-        borders, line = local_map.borders_from(car), local_map.line_from(car)
+             speed_factor: float = 1.0, turn_side: float = 0.0) -> float:
+        """The steering, from 0 to 100, with which the best drive begins.
+
+        turn_side is -1 or 1 while a left or right turn is finished without the dashed
+        line. The line ahead is only a guess then, so the car just goes on turning.
+        """
+        borders = local_map.borders_from(car)
+        line = local_map.line_from(car, borders)
         if line is None and not len(borders):
             self._last_choice = 0.0  # nothing is known, so do not go on turning
         drives = _simulate_drives(car.speed, speed_factor * real_speed(speed_command))
@@ -52,6 +57,8 @@ class Planner:
         cost = (_border_cost(drives, borders)
                 + _line_cost(drives, line)
                 + config.PLAN_CHANGE_WEIGHT * changes)
+        if turn_side:
+            cost[CHOICES[:, 0] != turn_side] = np.inf
         self._last_choice = CHOICES[np.argmin(cost), 0]
         return steering_from_degrees(
             self._last_choice * largest_wheel_degrees(is_left=self._last_choice < 0))

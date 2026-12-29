@@ -5,9 +5,9 @@ tracks, and a simulator of the car and the tracks.
 
 **Status:** step 6 of 7. The steering is planned with the turning radii that were
 measured last, see [docs/measured-car.md](docs/measured-car.md). The car drives by what its
-camera sees, and every run is saved. The real car has driven by itself: one full lap on
-board #1 before it left the track, and the long white board. Since then it also measures its
-own movement with the camera, and that was checked on the recordings of these drives only.
+camera sees, and every run is saved. The real car has driven by itself. It does well on the
+long white board, but it left boards #1 and 4 on 28 December. The causes were found in the
+recordings and corrected. The corrected program has not driven the real car yet.
 [docs/acceptance.md](docs/acceptance.md) shows what is done and what is open.
 The plan is in [docs/plan.md](docs/plan.md).
 
@@ -121,7 +121,9 @@ videos play at a constant 25 frames per second.
 The car plans a short way ahead for every frame:
 
 1. **Remember.** The dashes and border lines of the last 1.8 seconds are kept, because in
-   a narrow turn the lines beside the car are already outside the picture.
+   a narrow turn the lines beside the car are already outside the picture. If the dashes
+   end, the line goes on as an arc that stays between the remembered borders. A dash that
+   lies on a remembered border or behind one is ignored.
 2. **Try.** A drive of about 44 cm has 5 parts, and each part is full left, straight or
    full right. That gives 3⁵ = 243 drives. The car model tells where each one leads.
 3. **Score.** A drive costs more if a wheel comes closer than 2.5 cm to a border, if it is
@@ -146,6 +148,7 @@ dots are shown on the video, but the steering does not come from the slope betwe
 | Finish turn | The line is lost in a turn | Plans with the lines it remembers, for up to 1 s, or 0.5 s without any line |
 | Align | Only border lines are visible | Plans along the center between them |
 | Stopped | Nothing to follow | Stops, and drives on when a line is visible again |
+| Stopped | Outside the lane for 1.5 s | Stops, and drives on only when dashes between two borders are visible |
 
 ### Turns and laps
 

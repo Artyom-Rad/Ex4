@@ -138,7 +138,22 @@ def show(window_name: str, picture: np.ndarray) -> bool:
     return not (key_pressed or window_closed)
 
 
+def warm_up() -> None:
+    """Handle some simulated frames, so that the first real decisions are not late.
+
+    Called before the video is opened, so that no frames wait meanwhile.
+    """
+    picture = Simulator(load_track("1")).take_picture()
+    detector, controller, overlay = LineDetector(), Controller(), Overlay()
+    for number in range(config.WARM_UP_FRAMES):
+        captured_at = number / config.FRAME_RATE
+        detection = detector.detect(picture)
+        command = controller.decide(detection, captured_at, captured_at + config.VIDEO_DELAY)
+        overlay.draw(picture, detection, command)
+
+
 def simulate(arguments: argparse.Namespace) -> None:
+    warm_up()
     track = load_track(arguments.board)
     simulator = Simulator(track)
     board = track.draw()
@@ -159,6 +174,7 @@ def simulate(arguments: argparse.Namespace) -> None:
 
 
 def drive_car(arguments: argparse.Namespace) -> None:
+    warm_up()
     source, link = open_source_and_link(arguments)
     try:
         check_shape(source.size)
@@ -224,7 +240,8 @@ def run_autonomously(arguments: argparse.Namespace, run_name: str, source, frame
     controller = Controller(arguments.turn_speed, arguments.straight_speed,
                             config.RECORDED_VIDEO_MEMORY if is_recorded else config.MAP_MEMORY)
     recorder = VideoRecorder(run_folder / "original.mp4", frame_rate)
-    pipeline = Pipeline(source, detector.detect, controller.decide, car, recorder.add)
+    pipeline = Pipeline(source, detector.detect, controller.decide, car, recorder.add,
+                        used_detection=lambda: controller.used_detection)
     end_time = time.perf_counter() + arguments.seconds
 
     with stop_request() as stop_requested:
