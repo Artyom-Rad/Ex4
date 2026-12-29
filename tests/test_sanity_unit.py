@@ -9,7 +9,7 @@ import pytest
 
 import config
 from car_model import CarState, move_car, real_speed
-from closed_loop import ClosedLoop, assert_never_fully_outside
+from closed_loop import ClosedLoop, assert_lane_rule
 from commands import STOP, Command, tightest_radius
 from controller import Controller
 from detection import LineDetector
@@ -68,6 +68,8 @@ def test_graceful_shutdown(track):
     simulator, sent = Simulator(track), []
     real_send = simulator.send
     simulator.send = lambda command: (sent.append(command), real_send(command))
+    real_stop = simulator.stop
+    simulator.stop = lambda: (sent.append("stop"), real_stop())
     threads_before = set(threading.enumerate())
     pipeline = Pipeline(simulator, LineDetector().detect, Controller().decide, simulator,
                         lambda frame: None)
@@ -78,7 +80,9 @@ def test_graceful_shutdown(track):
     assert time.perf_counter() - began < 2.0
     assert set(threading.enumerate()) <= threads_before
     assert pipeline.error is None
-    assert sent[-1] == STOP
+    # The last call ends the drive, and the last command on its way to the car is a stop.
+    assert sent[-1] == "stop"
+    assert simulator._sent_commands[-1][1] == STOP
 
 
 def test_idle_car_stays_in_place(track):
@@ -175,10 +179,10 @@ def test_loop_is_possible_in_a_minute(board):
 @pytest.mark.integration
 @pytest.mark.parametrize("board", BOARDS)
 def test_autonomous_lap_inside_the_lane(board):
-    """TC-RACE-001: The car drives one full lap in a minute, never with all four wheels outside."""
+    """TC-RACE-001: One full lap in a minute, with at most two wheels outside for a second."""
     loop = ClosedLoop(load_track(board)).run_until(
         lambda loop: loop.distance >= loop.track.lap_length, RACE_LIMIT)
     seconds = loop.steps[-1].captured_at
     assert loop.distance >= loop.track.lap_length, f"only {loop.distance:.0f} cm in a minute"
     assert seconds < RACE_LIMIT
-    assert_never_fully_outside(loop)
+    assert_lane_rule(loop)

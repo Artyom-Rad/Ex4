@@ -6,7 +6,7 @@ import config
 from commands import Command
 from simulator import Simulator
 
-BOARDS = ("1", "2", "4", "white")
+BOARDS = ("1", "2", "4", "5", "printed", "white")
 
 
 class ManualTime:

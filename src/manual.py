@@ -47,6 +47,7 @@ class ManualDriver:
         self._thread.start()
 
     def stop(self) -> None:
+        """End the repeating. The thread stops the car before it ends."""
         self._stop_event.set()
         self._thread.join()
 
@@ -137,6 +138,7 @@ def drive_manually(source, link: CarLink, stop_requested: threading.Event) -> No
             cv2.imshow(WINDOW_NAME, picture)
             code = cv2.waitKey(10)
             is_open = cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) >= 1
+            # The higher bits hold keys such as Shift. waitKey gives -1 without a key.
             key = chr(code & 0xFF).lower() if code != -1 else ""
             if key == "p":
                 save_screenshot(picture)
@@ -154,6 +156,7 @@ def drive_manually(source, link: CarLink, stop_requested: threading.Event) -> No
 
 
 def draw_status(image: np.ndarray, driver: ManualDriver) -> np.ndarray:
+    """A copy of the frame in window size, with the bytes that are sent and the keys."""
     picture = cv2.resize(image, (config.FRAME_WIDTH, config.FRAME_HEIGHT))
     lines = (f"steering {driver.steering}  throttle {driver.throttle}", WINDOW_TEXT,
              f"{driver.speed_text}   +/- change")

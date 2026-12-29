@@ -14,7 +14,8 @@ from car_model import CarState
 from simulator import SimulatedCamera
 from track import TRACKS_FOLDER, Track, load_track
 
-BOARDS = ["1", "2", "4", "white"]  # boards 1 and white are white, boards 2 and 4 are pink
+# Boards 2, 4 and 5 are pink, the others are white.
+BOARDS = ["1", "2", "4", "5", "printed", "white"]
 POSE_COUNT = 60
 POSE_SEED = 7
 SIDE_OFFSET = 1.5
@@ -554,3 +555,8 @@ def test_middle_of_a_half_turn_is_no_end_of_a_border():
     sides = [(forward, right) for forward in np.arange(15.9, 5.0, -0.25) for right in (-4, 4)]
     dash = dashes_at(((24.3, -0.6), (24.4, 0.6)))
     assert _without_border_pieces(dash, _ends_of_border(np.vstack([turn, sides]))) == dash
+
+
+def test_border_seen_only_as_two_far_pieces_has_no_direction():
+    """Between them no pixel is near enough to tell in which direction the border goes on."""
+    assert _ends_of_border(np.array([(10.0, 0.0), (30.0, 0.0)])) == []

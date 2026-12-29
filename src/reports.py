@@ -75,6 +75,7 @@ def true_frame_rate(recorded: list, expected: float) -> float:
 
 
 def write_turns(path: Path, turns: list, start: float) -> None:
+    """One row for each turn. start is the time of the first frame, distances are in cm."""
     header = ("turn", "lap", "direction", "degrees", "start_time", "end_time",
               "start_distance_cm", "end_distance_cm", "slowed_by_memory")
     write_table(path, header, (
@@ -124,6 +125,7 @@ def line_visibility(detections: list) -> float:
 
 
 def percentiles(values: list) -> list:
+    """The values that 50, 95 and 99 percent of the list do not exceed."""
     return [float(value) for value in np.percentile(values, PERCENTILES)] if values else []
 
 

@@ -90,6 +90,7 @@ class SimulatedCamera:
         self._room_change_forward = (np.sin(np.radians(sideways)) * change).astype(np.float32)
 
     def render(self, state: CarState) -> np.ndarray:
+        """The picture for one position of the car: the board, the floor and the walls."""
         # The center of pixel 0 is half a pixel away from the edge of the board.
         scale = config.BOARD_PIXELS_PER_CM
         cosine, sine = math.cos(state.heading) * scale, math.sin(state.heading) * scale
@@ -127,6 +128,7 @@ class SimulatedCamera:
                          borderMode=cv2.BORDER_REPLICATE)
 
     def _add_noise(self, image: np.ndarray) -> np.ndarray:
+        """Add a random part of the noise picture, see __init__."""
         top, left = self._random.integers(0, NOISE_MARGIN, 2)
         noise = self._noise[top:top + config.FRAME_HEIGHT, left:left + config.FRAME_WIDTH]
         return cv2.add(image, noise, dtype=cv2.CV_8U)
@@ -190,6 +192,7 @@ class Simulator:
                 time.sleep(min(config.SIMULATION_STEP, self._next_frame_time - now))
 
     def _take_frame(self, now: float) -> None:
+        """Take a picture and send it on its way. read() hands it out after VIDEO_DELAY."""
         self.advance_to(now)
         # A late frame moves the schedule, so that frames never pile up.
         interval = 1 / config.FRAME_RATE
@@ -231,6 +234,7 @@ class Simulator:
             self._lap_is_clean = True
 
     def _apply_due_commands(self) -> None:
+        """Use the commands that have reached the car. The newest of them stays in force."""
         with self._lock:
             while self._sent_commands and self._sent_commands[0][0] <= self._time:
                 self._command = self._sent_commands.popleft()[1]

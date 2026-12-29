@@ -25,6 +25,8 @@ BLACK = (0, 0, 0)
 
 
 class Overlay:
+    """Draws ground points on a frame. Sizes fit a frame of FRAME_WIDTH and are scaled."""
+
     def __init__(self, camera_model: CameraModel = CameraModel()):
         self._camera_model = camera_model
 
@@ -71,6 +73,7 @@ class Overlay:
                           _size(picture, 2), cv2.LINE_AA)
 
     def _draw_limit_line(self, picture: np.ndarray) -> None:
+        # Many points, because the lens bends a straight line on the ground.
         sides = np.linspace(-config.GROUND_VIEW_SIDE, config.GROUND_VIEW_SIDE, 30)
         points = np.column_stack([np.full(len(sides), config.LOOK_AHEAD_LIMIT), sides])
         self._draw_path(picture, points, LIMIT_COLOR)

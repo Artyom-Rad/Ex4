@@ -107,3 +107,26 @@ def test_key_and_lost_stream_end_the_test_early():
     screen = FakeScreen()
     run(FakeCamera(screen, 0.1, frame_count=20), screen, flash_count=100)
     assert len(screen.changes) < 8
+
+
+def test_change_without_frames_before_or_after_it_is_left_out():
+    frames = [latency_test.Brightness(moment, 0.0) for moment in (10.0, 10.04, 10.08)]
+    # The first change is long before the video, and the second one after its end.
+    assert latency_test.find_video_delays([5.0, 20.0], frames) == []
+
+
+def test_screen_fills_the_window_and_sees_a_key(monkeypatch, fake_window):
+    calls = []
+    monkeypatch.setattr(latency_test.cv2, "namedWindow", lambda *arguments: calls.append("open"))
+    monkeypatch.setattr(latency_test.cv2, "setWindowProperty",
+                        lambda name, setting, value: calls.append(value))
+    screen = latency_test.Screen()
+    assert calls == ["open", latency_test.cv2.WINDOW_FULLSCREEN]
+    screen.show(True)
+    screen.show(False)
+    assert [int(picture.mean()) for picture in fake_window.shown] == [255, 0]
+    assert not screen.is_key_pressed()
+    fake_window.keys.append(ord("q"))
+    assert screen.is_key_pressed()
+    screen.close()
+    assert fake_window.closed_count == 1

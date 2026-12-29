@@ -27,6 +27,8 @@ from video_files import open_video, read_frames
 
 @dataclass
 class BenchmarkResult:
+    """The measurements of one board or one video. Together they are a row of the report."""
+
     name: str
     seconds: float = 0.0  # driving time, or the time of the last video frame
     detections: list = field(default_factory=list)
@@ -39,6 +41,7 @@ class BenchmarkResult:
               "processing_p99_ms")
 
     def row(self) -> list:
+        """The values in the order of HEADER. What a video cannot tell stays empty."""
         borders = sum(detection.sees_borders for detection in self.detections)
         return [
             self.name, f"{self.seconds:.1f}", len(self.detections),
@@ -51,6 +54,8 @@ class BenchmarkResult:
 
 
 class SimulatedClock:
+    """A clock that stands still until the benchmark moves it. Called like perf_counter."""
+
     def __init__(self):
         self.now = 0.0
 
@@ -67,6 +72,7 @@ class TimedDriver:
         self._controller = Controller()
 
     def handle(self, image, captured_at: float, now: float):
+        """The command for one frame. Its times are simulated, but the work is timed for real."""
         started_at = time.perf_counter()
         detection = self._detector.detect(image)
         command = self._controller.decide(detection, captured_at, now)
@@ -142,6 +148,7 @@ def watch_video(path: Path) -> BenchmarkResult:
 
 
 def run_benchmark(board_names: list, video_paths: list, seconds: float, report_path: Path) -> None:
+    """Measure all boards and then all videos, and save one row for each."""
     rows = []
     try:
         for board_name in board_names:

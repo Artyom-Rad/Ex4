@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Union
+from typing import Callable, Union
 
 import cv2
 import numpy as np
@@ -30,8 +30,8 @@ from simulator import Simulator, draw_car_on_board
 from sources import CarCamera, RecordedVideo
 from steering_test import find_steering_ends
 from track import Track, available_tracks, load_track
-from video_files import (change_frame_rate, check_shape, open_video, open_video_writer,
-                         read_frames, video_size)
+from video_files import (VideoResult, change_frame_rate, check_shape, frame_rate_of, open_video,
+                         open_video_writer, read_frames, video_size)
 
 SIMULATOR_WINDOW = "Simulator: board and car camera (any key stops)"
 CAMERA_WINDOW = "Car camera (ANY KEY STOPS THE CAR)"
@@ -39,6 +39,7 @@ NO_KEY = -1
 
 
 def parse_arguments() -> argparse.Namespace:
+    """One sub-command for each mode. Each stores the function that runs it in `run`."""
     # Without abbreviations, so that only the full --send can send.
     parser = argparse.ArgumentParser(description="Autonomous track car", allow_abbrev=False)
     modes = parser.add_subparsers(dest="mode", required=True, parser_class=partial(
@@ -84,7 +85,8 @@ def parse_arguments() -> argparse.Namespace:
 
     video_mode = modes.add_parser(
         "video", help="find the lines in video files and save the overlay and the commands")
-    video_mode.add_argument("files", nargs="+", type=Path)
+    video_mode.add_argument("files", nargs="*", type=Path,
+                            help="without a file, a window opens with a button to upload one")
     video_mode.set_defaults(run=process_videos)
 
     benchmark_mode = modes.add_parser(
@@ -96,6 +98,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def add_speed_options(mode: argparse.ArgumentParser, limit: float = config.SPEED_MAX) -> None:
+    """The two speeds, from 0 to 100. For the real car the limit is SPEED_LIMIT."""
     speed_type = partial(speed_value, limit=limit)
     mode.add_argument("--turn-speed", type=speed_type, default=min(config.TURN_SPEED, limit),
                       help=f"speed command in turns, 0 to {limit:g}")
@@ -105,6 +108,7 @@ def add_speed_options(mode: argparse.ArgumentParser, limit: float = config.SPEED
 
 
 def add_link_options(mode: argparse.ArgumentParser) -> None:
+    """Only one of the two is allowed, so a run with a recorded video can never send."""
     source = mode.add_mutually_exclusive_group()
     source.add_argument("--send", action="store_true",
                         help="really send the packets to the car")
@@ -180,6 +184,7 @@ def warm_up() -> None:
 
 
 def simulate(arguments: argparse.Namespace) -> None:
+    """Drive the simulated car, with the same pipeline as the real one."""
     track = load_track(arguments.board)
     if arguments.fixed_step:
         simulate_in_fixed_steps(arguments, track)
@@ -217,7 +222,7 @@ def simulate_in_fixed_steps(arguments: argparse.Namespace, track: Track) -> None
             drive_in_fixed_steps(run, simulator, clock, controller, recorder.add,
                                  arguments.seconds, stop_requested)
         except Exception as error:
-            run.error = error
+            run.error = error  # so that summary.txt tells why the run ended
             raise
         finally:
             save_run(run_folder, recorder, run, controller, simulator_lines(simulator),
@@ -225,6 +230,7 @@ def simulate_in_fixed_steps(arguments: argparse.Namespace, track: Track) -> None
 
 
 def drive_car(arguments: argparse.Namespace) -> None:
+    """Drive the real car by its camera. Without --send the packets are only printed."""
     warm_up()
     source, link = open_source_and_link(arguments)
     try:
@@ -348,6 +354,7 @@ def save_run(run_folder: Path, recorder: VideoRecorder, pipeline: Union[Pipeline
 def save_tables(run_folder: Path, recorder: VideoRecorder,
                 pipeline: Union[Pipeline, FixedStepRun], controller: Controller,
                 frame_reports: list, more_lines: list) -> None:
+    """Save the CSV files and the summary. Their times start at the first recorded frame."""
     turns = controller.lap_tracker.turns
     run_start = recorder.frames[0].captured_at if recorder.frames else 0.0
     reports.write_timing(run_folder / "timing.csv", pipeline.results, run_start)
@@ -370,50 +377,70 @@ def save_tables(run_folder: Path, recorder: VideoRecorder,
 
 
 def process_videos(arguments: argparse.Namespace) -> None:
+    """Process the given files, or open a window to choose them one by one."""
+    if not arguments.files:
+        # Imported here, because some Python installations for Linux come without tkinter,
+        # and only this window needs it.
+        from replay_window import show_replay_window
+        show_replay_window(process_uploaded_video)
+        return
     names = [path.stem for path in arguments.files]
     if len(set(names)) < len(names):
         raise ValueError("Two videos have the same name, so their results would collide")
     run_folder = create_run_folder("videos")
     for path in arguments.files:
-        process_video(path, run_folder)
+        print(process_video(path, run_folder).describe())
 
 
-def process_video(source_path: Path, run_folder: Path) -> None:
+def process_uploaded_video(path: Path, on_progress: Callable[[int, int], None]) -> VideoResult:
+    """Process one video that was chosen in the window, in a run folder of its own."""
+    open_video(path).release()  # a file that cannot be used must not leave an empty folder
+    return process_video(path, create_run_folder("videos"), on_progress)
+
+
+def process_video(source_path: Path, run_folder: Path,
+                  on_progress: Callable[[int, int], None] = lambda done, total: None
+                  ) -> VideoResult:
     """Save the video with the lines and the commands that we would send.
 
     The car in a recorded video does not follow these commands, so every plan uses only
-    the lines in the newest frame.
+    the lines in the newest frame. on_progress gets the number of finished frames and the
+    number of all frames, which is 0 if the file does not tell it.
     """
     video = open_video(source_path)
-    writer = open_video_writer(run_folder / f"{source_path.stem}_overlay.mp4",
-                               video.get(cv2.CAP_PROP_FPS), video_size(video))
+    overlay_path = run_folder / f"{source_path.stem}_overlay.mp4"
     controller = Controller(min(config.TURN_SPEED, config.SPEED_LIMIT),
                             min(config.STRAIGHT_SPEED, config.SPEED_LIMIT),
                             config.RECORDED_VIDEO_MEMORY)
     detector, overlay = LineDetector(), Overlay()
     detections, rows = [], []
     try:
-        for frame_time, image in read_frames(video):
-            detection = detector.detect(image)
-            command = controller.decide(detection, frame_time, frame_time)
-            writer.write(overlay.draw(image, detection, command))
-            detections.append(detection)
-            rows.append((f"{frame_time:.3f}", len(rows) + 1,
-                         f"{command.steering:.1f}", f"{command.speed:.1f}"))
+        frame_total = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
+        writer = open_video_writer(overlay_path, frame_rate_of(video), video_size(video))
+        try:
+            for frame_time, image in read_frames(video):
+                detection = detector.detect(image)
+                command = controller.decide(detection, frame_time, frame_time)
+                writer.write(overlay.draw(image, detection, command))
+                detections.append(detection)
+                rows.append((f"{frame_time:.3f}", len(rows) + 1,
+                             f"{command.steering:.1f}", f"{command.speed:.1f}"))
+                on_progress(len(rows), frame_total)
+        finally:
+            writer.release()
     finally:
         video.release()
-        writer.release()
         reports.write_table(run_folder / f"{source_path.stem}_frames.csv",
                             reports.FRAME_HEADER, rows)
     if not rows:
         raise ValueError(f"The video {source_path} has no frames")
     borders = 100 * sum(detection.sees_borders for detection in detections) / len(detections)
-    print(f"{source_path.name}: {len(rows)} frames, "
-          f"dashed line in {reports.line_visibility(detections):.1f}%, "
-          f"borders in {borders:.1f}%, saved in {run_folder}")
+    return VideoResult(source_path.name, len(rows), reports.line_visibility(detections), borders,
+                       overlay_path)
 
 
 def benchmark(arguments: argparse.Namespace) -> None:
+    """Measure every board, and every video in videos/."""
     run_folder = create_run_folder("benchmark")
     videos = sorted(config.VIDEOS_FOLDER.glob("*.mp4"))
     if not videos:

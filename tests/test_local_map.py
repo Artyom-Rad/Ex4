@@ -6,7 +6,7 @@ import pytest
 import config
 from car_model import CarState
 from detection import Dash, Detection, LanePoint
-from local_map import LocalMap, _replace_part
+from local_map import LocalMap, _distance_to_borders, _is_border_piece, _replace_part
 
 START = CarState(0.0, 0.0, 0.0)
 
@@ -262,3 +262,14 @@ def test_map_without_memory_holds_only_the_newest_frame():
     local_map.add(detection_of(), START, 0.08)
     assert local_map.line_from(START) is None
     assert len(local_map.borders_from(START)) == 0
+
+
+def test_single_border_point_does_not_tell_where_the_border_goes_on():
+    dash = Dash(np.array([10.0, 3.0]), np.array([12.0, 3.0]))
+    assert not _is_border_piece(dash, np.array([(7.0, 3.0)]), np.empty((0, 2)))
+
+
+def test_borders_outside_the_looked_up_area_are_endlessly_far():
+    points = np.zeros((2, 3, 2))
+    far_away = np.array([(config.MAP_ARC_VIEW + 5.0, 0.0)])
+    assert np.isinf(_distance_to_borders(points, far_away, np.zeros(2))).all()

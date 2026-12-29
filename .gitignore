@@ -25,3 +25,8 @@ docs/exam-questions.md
 .claude/
 .env
 ~$*
+
+# Coverage measurement
+.coverage
+.coverage.*
+htmlcov/

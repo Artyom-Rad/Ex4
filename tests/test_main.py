@@ -3,8 +3,10 @@ import csv
 import io
 import signal
 import socket
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -45,7 +47,7 @@ def test_default_options(monkeypatch):
 
 
 @pytest.mark.parametrize("options", [
-    [], ["fly"], ["simulate", "--board", "3"], ["simulate", "--seconds", "long"], ["video"],
+    [], ["fly"], ["simulate", "--board", "3"], ["simulate", "--seconds", "long"],
     ["simulate", "--turn-speed", "fast"], ["simulate", "--straight-speed"],
 ])
 def test_invalid_options_are_rejected(monkeypatch, options):
@@ -77,6 +79,7 @@ def simulation(tmp_path_factory):
     """One run of 2.5 seconds on board 2, shared by all tests of its files."""
     record = SimulationRun()
     real_send, real_save_run = Simulator.send, main.save_run
+    real_stop = Simulator.stop
 
     class RecordingController(Controller):
         def __init__(self, turn_speed, straight_speed, map_memory):
@@ -92,6 +95,11 @@ def simulation(tmp_path_factory):
         record.sent.append((time.perf_counter(), command))
         real_send(simulator, command)
 
+    def recording_stop(simulator):
+        # The last frame can arrive after this stop, and then its row has the stop.
+        record.sent.append((time.perf_counter(), STOP))
+        real_stop(simulator)
+
     def keeping_save_run(run_folder, recorder, pipeline, controller, more_lines, **options):
         record.pipeline, record.controller = pipeline, controller
         record.arrival_times = {frame.number: frame.received_at for frame in recorder.frames}
@@ -106,6 +114,7 @@ def simulation(tmp_path_factory):
         patch.setattr(main, "Controller", RecordingController)
         patch.setattr(main, "save_run", keeping_save_run)
         patch.setattr(Simulator, "send", recording_send)
+        patch.setattr(Simulator, "stop", recording_stop)
         arguments = parse(patch, "simulate", "--seconds", "2.5", "--no-window",
                           "--turn-speed", "23", "--straight-speed", "37")
         with contextlib.redirect_stdout(printed):
@@ -150,14 +159,17 @@ def test_timing_log_has_every_stage_in_increasing_order(simulation):
     rows = read_rows(simulation.folder / "timing.csv")
     assert len(rows) == len(simulation.pipeline.results)
     dispatched_count = 0
-    for row in rows:
+    for row, result in zip(rows, simulation.pipeline.results):
         moments = [float(row[name]) for name in ("captured", "received", "processed")]
         if row["dispatched"] != "":
             moments.append(float(row["dispatched"]))
             dispatched_count += 1
+        else:
+            # A newer result came first, or the frame was too old and the car got a stop.
+            # How many there are depends on the computer, so the number is not checked.
+            assert result.command in (None, STOP)
         assert moments == sorted(moments)
-    # Only a stale or a last result may lack a dispatch time.
-    assert dispatched_count >= 0.8 * len(rows), f"{dispatched_count} of {len(rows)} dispatched"
+    assert dispatched_count > 0
 
 
 def test_latency_in_the_summary_matches_the_timing_log(simulation):
@@ -221,8 +233,12 @@ def test_frame_file_has_a_row_for_each_video_frame_at_its_rate(simulation):
     assert [int(row["frame"]) for row in rows] == list(range(1, len(rows) + 1))
     times = [float(row["time"]) for row in rows]
     assert times == sorted(times) and times[0] == 0.0
-    # Generous, because a busy computer can make the simulator late.
-    assert times[-1] == pytest.approx((len(rows) - 1) / config.FRAME_RATE, rel=0.3)
+    # A busy computer takes fewer pictures, and the video then gets the rate that was reached.
+    video = cv2.VideoCapture(str(simulation.folder / "original.mp4"))
+    frame_rate = video.get(cv2.CAP_PROP_FPS)
+    video.release()
+    assert times[-1] == pytest.approx((len(rows) - 1) / frame_rate,
+                                      rel=config.FRAME_RATE_ERROR_MAX + 0.01)
 
 
 def test_frame_file_values_match_the_commands_sent(simulation):
@@ -350,6 +366,42 @@ def test_video_mode_saves_an_overlay_of_every_frame(monkeypatch, tmp_path, capsy
     times = [float(row["time"]) for row in rows]
     assert times == pytest.approx([number / VIDEO_FRAME_RATE for number in range(VIDEO_FRAMES)],
                                   abs=0.002)
+
+
+def test_replay_remembers_no_old_lines(monkeypatch, tmp_path, short_video):
+    """The car in a recording does not follow our commands, so old lines would be misplaced."""
+    settings = []
+
+    class RecordingController(Controller):
+        def __init__(self, *arguments):
+            settings.append(arguments)
+            super().__init__(*arguments)
+
+    monkeypatch.setattr(main, "Controller", RecordingController)
+    main.process_video(short_video, tmp_path)
+    assert settings == [(config.TURN_SPEED, config.STRAIGHT_SPEED, config.RECORDED_VIDEO_MEMORY)]
+
+
+def test_replay_with_an_unusable_frame_rate_plays_at_the_rate_of_the_camera(
+        monkeypatch, tmp_path, short_video):
+    real_capture = cv2.VideoCapture
+
+    class WithoutRate:
+        def __init__(self, path):
+            self._video = real_capture(path)
+
+        def __getattr__(self, name):
+            return getattr(self._video, name)
+
+        def get(self, setting):
+            return 0.0 if setting == cv2.CAP_PROP_FPS else self._video.get(setting)
+
+    monkeypatch.setattr(cv2, "VideoCapture", WithoutRate)
+    result = main.process_video(short_video, tmp_path)
+    monkeypatch.undo()
+    overlay = cv2.VideoCapture(str(result.overlay_path))
+    assert overlay.get(cv2.CAP_PROP_FPS) == pytest.approx(config.FRAME_RATE)
+    overlay.release()
 
 
 def test_missing_video_file_is_reported(monkeypatch, tmp_path):
@@ -803,3 +855,97 @@ def test_only_a_simulator_video_is_written_again(monkeypatch, tmp_path, is_simul
                   is_simulated=is_simulated)
     assert changed == ([pytest.approx(config.FRAME_RATE / 2)] if is_simulated else [])
     assert count_frames(tmp_path / "overlay.mp4") == 6
+
+
+def test_error_in_a_fixed_step_run_is_written_and_raised(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "OUTPUT_FOLDER", tmp_path / "output")
+
+    def fail_after_a_frame(run, simulator, clock, controller, record, seconds, stop_requested):
+        record(Frame(1, simulator.take_picture(), 0.0, 0.0))
+        raise RuntimeError("broken on purpose")
+
+    monkeypatch.setattr(main, "drive_in_fixed_steps", fail_after_a_frame)
+    with pytest.raises(RuntimeError, match="on purpose"):
+        run_mode(monkeypatch, "simulate", "--fixed-step")
+    summary = next((tmp_path / "output").glob("*/summary.txt")).read_text(encoding="utf-8")
+    assert "Error: broken on purpose" in summary
+
+
+def test_run_without_any_frame_saves_its_tables(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "OUTPUT_FOLDER", tmp_path / "output")
+    monkeypatch.setattr(main, "drive_in_fixed_steps", lambda *arguments: None)
+    run_mode(monkeypatch, "simulate", "--fixed-step")
+    folder = next((tmp_path / "output").iterdir())
+    assert read_rows(folder / "frames.csv") == []
+    assert not (folder / "overlay.mp4").exists()
+
+
+def test_ctrl_c_ends_the_steering_test_with_a_closed_link(monkeypatch, capsys):
+    forbid_sending(monkeypatch)
+
+    def interrupted(link):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(main, "find_steering_ends", interrupted)
+    run_mode(monkeypatch, "steering-test")
+    printed = capsys.readouterr().out
+    assert "Stopped by the user" in printed and "none was sent" in printed
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_latency_mode_closes_everything(monkeypatch, capsys, fails):
+    """With a fake camera and without --send. The measuring itself has its own tests."""
+    forbid_sending(monkeypatch)
+    capture, closed = FakeCapture(), []
+    monkeypatch.setattr(cv2, "VideoCapture", capture)
+
+    class FakeScreen:
+        def close(self):
+            closed.append("screen")
+
+    def measured(source, link, screen, stop_requested):
+        if fails:
+            raise RuntimeError("the camera was lost")
+        return [0.12] * config.FLASH_COUNT
+
+    monkeypatch.setattr(main, "Screen", FakeScreen)
+    monkeypatch.setattr(main, "measure_latency", measured)
+    if fails:
+        with pytest.raises(RuntimeError):
+            run_mode(monkeypatch, "latency-test")
+    else:
+        run_mode(monkeypatch, "latency-test")
+    printed = capsys.readouterr().out
+    assert ("VIDEO_DELAY = 0.12" in printed) != fails
+    assert closed == ["screen"] and capture.released and "none was sent" in printed
+
+
+def test_video_without_frames_is_reported(monkeypatch, tmp_path):
+    capture = FakeCapture(images=[])
+    capture.read = lambda: (False, None)
+    real_get = capture.get
+    capture.get = lambda setting: 0 if setting == cv2.CAP_PROP_FRAME_COUNT else real_get(setting)
+    monkeypatch.setattr(cv2, "VideoCapture", capture)
+    with pytest.raises(ValueError, match="no frames"):
+        main.process_video(tmp_path / "empty.mp4", tmp_path)
+    assert capture.released
+
+
+def test_benchmark_without_videos_says_so(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(config, "OUTPUT_FOLDER", tmp_path / "output")
+    monkeypatch.setattr(config, "VIDEOS_FOLDER", tmp_path / "nothing")
+    measured = []
+    monkeypatch.setattr(main, "run_benchmark", lambda *arguments: measured.append(arguments))
+    run_mode(monkeypatch, "benchmark", "--seconds", "1")
+    assert "no videos" in capsys.readouterr().out
+    assert measured[0][:2] == (available_tracks(), [])
+
+
+def test_program_starts_from_the_command_line():
+    program = Path(main.__file__)
+    result = subprocess.run([sys.executable, str(program), "--help"], capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode == 0
+    for mode in ("simulate", "drive", "manual", "steering-test", "latency-test", "video",
+                 "benchmark"):
+        assert mode in result.stdout

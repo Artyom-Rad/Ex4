@@ -16,6 +16,8 @@ from video_files import open_video_writer
 
 @dataclass(frozen=True)
 class RecordedFrame:
+    """The times of one frame, in seconds of perf_counter. Its picture is in the video."""
+
     number: int
     captured_at: float
     received_at: float
@@ -37,6 +39,7 @@ class VideoRecorder:
         self._thread.start()
 
     def add(self, frame: Frame) -> None:
+        """Take one frame. Writing it happens later, so this never waits for the disk."""
         self.frames.append(RecordedFrame(frame.number, frame.captured_at, frame.received_at))
         image = frame.image
         height, width = image.shape[:2]
@@ -53,6 +56,7 @@ class VideoRecorder:
             raise self._error
 
     def _write_frames(self) -> None:
+        # The writer needs the size of the picture, so it is made with the first frame.
         writer = None
         try:
             image = self._waiting.get()

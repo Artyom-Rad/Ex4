@@ -46,6 +46,7 @@ class Screen:
         cv2.waitKey(1)
 
     def is_key_pressed(self) -> bool:
+        """True for any key. waitKey also lets the window draw itself."""
         return cv2.waitKey(1) != -1
 
     def close(self) -> None:
@@ -58,6 +59,7 @@ def measure_latency(source, link: CarLink, screen, stop_requested: threading.Eve
     frames, is_done = [], threading.Event()
 
     def watch() -> None:
+        # In its own thread, because reading waits for the next frame of the camera.
         while not is_done.is_set():
             frame = source.read()
             if frame is None:

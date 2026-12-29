@@ -96,6 +96,7 @@ class Pipeline:
             self._stop_event.set()
 
     def _capture(self) -> None:
+        # Every frame is recorded, but vision gets only the newest one from the slot.
         while self.is_running:
             frame = self._source.read()
             if frame is None:
@@ -105,6 +106,7 @@ class Pipeline:
             self._frame_slot.put(frame)
 
     def _run_vision(self) -> None:
+        # Waits for a frame that was not processed yet, so none is processed twice.
         while self.is_running:
             frame = self._frame_slot.take(config.WAIT_TIMEOUT)
             if frame is not None:

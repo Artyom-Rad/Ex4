@@ -310,3 +310,15 @@ def test_car_stays_in_a_visible_lane_after_the_dashes_end(dashes_end):
     assert car.position_x > dashes_end + 10
     # The borders are 6 cm away and a wheel 1.6 cm, so it stays well inside.
     assert max(offsets) < 3.0
+
+
+@pytest.mark.parametrize("distance, expected", [(config.BRAKING_DISTANCE - 1, 15), (None, 40),
+                                                (config.BRAKING_DISTANCE + 1, 40)])
+def test_remembered_turn_keeps_the_speed_down_on_a_straight(distance, expected):
+    """FR-020: the picture shows a straight, but the first lap knows a turn close ahead."""
+    controller, notes = Controller(turn_speed=15, straight_speed=40), []
+    controller.lap_tracker.distance_to_remembered_turn = lambda: distance
+    controller.lap_tracker.note_memory_use = lambda: notes.append(True)
+    straight = dashed_line([(forward, 0) for forward in range(8, 44, 4)])
+    assert speed_after_frames(controller, straight) == expected
+    assert bool(notes) == (expected == 15)

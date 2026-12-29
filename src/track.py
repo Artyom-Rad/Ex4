@@ -41,6 +41,7 @@ class Track:
 
     @property
     def lap_length(self) -> float:
+        """Length of the dashed line around the board, in cm."""
         return float(self._distances[-1])
 
     def points_at(self, distances) -> np.ndarray:
@@ -94,6 +95,7 @@ class Track:
 
 
 def _draw_line(board: np.ndarray, points: np.ndarray, closed: bool) -> None:
+    """Draw a line of LINE_WIDTH through points in cm."""
     # The center of pixel 0 is half a pixel away from the edge of the board.
     pixels = (points * config.BOARD_PIXELS_PER_CM - 0.5) * 2 ** SUBPIXEL_BITS
     thickness = round(config.LINE_WIDTH * config.BOARD_PIXELS_PER_CM)

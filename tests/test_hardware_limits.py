@@ -150,9 +150,13 @@ def test_cpu_use_of_the_whole_program(track, record_property):
     pipeline.start()
     time.sleep(0.5)
     process.cpu_percent()
-    time.sleep(2.0)
-    percent = process.cpu_percent()
+    readings = []
+    for _window in range(5):
+        time.sleep(2.0)
+        readings.append(process.cpu_percent())
     pipeline.stop()
+    # One reading jumps by up to 30 percent, for example when Windows works in between.
+    percent = float(np.median(readings))
     record_property("cpu_percent_of_one_core", percent)
     assert pipeline.error is None
     assert percent < 200

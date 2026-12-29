@@ -40,12 +40,13 @@ def headings_along(track):
 
 
 @pytest.mark.parametrize("board, size", [
-    ("1", (100, 70)), ("2", (100, 70)), ("4", (100, 70)), ("white", (160, 60))])
+    ("1", (100, 70)), ("2", (100, 70)), ("4", (100, 70)), ("5", (100, 70)),
+    ("printed", (100, 70)), ("white", (160, 60))])
 def test_board_size_and_lap_length(board, size):
-    """TC-GEO-001: Boards have the written size, and a lap is about 3.1 to 3.3 m."""
+    """TC-GEO-001: Boards have the written size, and a lap is about 2.7 to 3.3 m."""
     track = load_track(board)
     assert (track.length, track.width) == size
-    assert 300 < track.lap_length < 330
+    assert 260 < track.lap_length < 330
 
 
 def test_lines_are_valid_and_clockwise(track):

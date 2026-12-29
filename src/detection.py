@@ -175,6 +175,8 @@ class LineDetector:
                        room=self._room_view.look(frame_image))
 
     def _find_track(self, line_mask: np.ndarray) -> Detection:
+        # First the pieces are sorted, then the dashes of our lane are joined. The borders are
+        # searched beside the dashes, or by walking between the borders if no dash is close.
         candidates, border_mask = self._split_pieces(line_mask)
         dashes = self._join_dashes(candidates, border_mask)
         rows, columns = np.nonzero(border_mask)
@@ -402,6 +404,7 @@ def _without_border_pieces(candidates: list, border_ends: list) -> list:
         matches = [index for index, piece in enumerate(pieces)
                    if _continues_border(piece, end, direction)]
         if matches:
+            # Only the nearest one, because the next round starts from its far end.
             nearest = min(matches, key=lambda index: math.dist(pieces[index].near, end))
             piece = pieces[nearest]
             del remaining[nearest]

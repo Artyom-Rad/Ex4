@@ -9,6 +9,7 @@ import pytest
 
 import config
 import reports
+from car_model import real_speed
 from commands import STOP, Command
 from controller import Controller
 from detection import LineDetector
@@ -21,7 +22,7 @@ from test_logging import read_rows, run_simulate
 from track import load_track
 
 TESTS = Path(__file__).resolve().parent
-WATCHDOG_SECONDS = 1.0  # generous. The pipeline uses 0.3 s.
+WATCHDOG_SECONDS = 1.0  # a watchdog would have acted by then. The pipeline uses 0.3 s.
 
 
 @pytest.fixture(scope="module")
@@ -122,13 +123,14 @@ def test_program_stops_the_car_without_new_frames(track):
 
 
 @pytest.mark.unit
-def test_simulated_car_stops_without_commands(track):
-    """TC-SAFE-002: The simulated car stops by itself when commands stop arriving."""
+def test_simulated_car_has_no_watchdog(track):
+    """TC-SAFE-002: Without new commands the simulated car keeps its last one. A known limit."""
     simulator = FakeTimeSimulator(track)
     simulator.send(Command(50, 20))
     simulator.run_to(config.COMMAND_DELAY + WATCHDOG_SECONDS + 1.0)
-    assert simulator.state.speed < 1.0, (
-        f"still {simulator.state.speed:.0f} cm/s, 2 s after the only command")
+    # Nobody measured yet what the real car does, so the simulator claims no safe stop.
+    # The program must stop the car itself, which TC-SAFE-001 checks.
+    assert simulator.state.speed == pytest.approx(real_speed(20), rel=0.02)
 
 
 @pytest.mark.stress

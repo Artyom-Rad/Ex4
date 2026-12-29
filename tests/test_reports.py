@@ -15,7 +15,7 @@ from test_laps import tracked
 from test_overlay import lost_detection, seen_detection
 from test_pipeline import FakeCar, FakeDetection, FakeSource, drive
 from track import load_track
-from video_files import change_frame_rate, open_video_writer
+from video_files import change_frame_rate, check_shape, open_video_writer
 from video_tools import count_frames, video_frames, write_video
 
 DRIVE = Command(60, 30)
@@ -256,3 +256,18 @@ def test_changed_frame_rate_keeps_all_frames(tmp_path):
     video.release()
     assert count_frames(path) == 12
     assert [file.name for file in tmp_path.iterdir()] == ["video.mp4"]
+
+
+def test_original_video_with_missing_frames_is_an_error(tmp_path):
+    write_video(tmp_path / "original.mp4", [np.zeros((360, 640, 3), np.uint8)] * 2)
+    frame_reports = [reports.FrameReport(None, STOP)] * 3
+    with pytest.raises(OSError, match="fewer frames"):
+        reports.write_overlay_video(tmp_path / "original.mp4", tmp_path / "overlay.mp4",
+                                    frame_reports)
+    (tmp_path / "overlay.mp4").unlink()  # fails on Windows if the file was left open
+
+
+@pytest.mark.parametrize("size", [(0, 0), (640, 0), (0, 360)])
+def test_video_without_a_picture_is_refused(size):
+    with pytest.raises(ValueError, match="no picture"):
+        check_shape(size)

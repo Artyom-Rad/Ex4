@@ -140,6 +140,8 @@ class Controller:
                 self._motion.add_command(stop_time, STOP)
 
     def _choose_speed(self, detection: Detection) -> float:
+        # Fast only if the picture shows a straight, the memory of the first lap knows no turn
+        # close ahead, and this was so for a few frames in a row. In doubt the car is slow.
         is_straight = detection.reaches_dashed_line and _is_straight_ahead(detection)
         if is_straight and self._remembers_turn_ahead():
             self.lap_tracker.note_memory_use()
@@ -170,6 +172,9 @@ class Controller:
 
     def _next_state(self, detection: Detection, captured_at: float,
                     is_turning: bool) -> DrivingState:
+        # The order matters: the first rule that fits decides. After giving up the car stays
+        # stopped. Then come: a dashed line within reach, no line for too long, finishing a
+        # turn, the borders alone, and last a dashed line that is still far away.
         if self._has_given_up:
             return DrivingState.STOPPED
         if detection.reaches_dashed_line:

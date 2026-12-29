@@ -18,11 +18,45 @@ ALL_WHEELS = 4
 
 
 def assert_never_fully_outside(loop):
-    """The rule for leaving the lane: it counts only with all four wheels outside."""
+    """A weaker check than the lane rule, for drives with a fault such as covered dashes."""
     outside = [step for step in loop.steps if step.wheels_outside >= ALL_WHEELS]
     assert not outside, (
         f"board {loop.track.name}: all wheels outside in {len(outside)} frames, "
         f"first at {outside[0].distance:.0f} cm")
+
+
+# FR-008: at most two wheels cross a border at the same time, for up to about one second.
+WHEELS_ALLOWED = 2
+SECONDS_ALLOWED = 1.0
+# Known limit: the dashed line in the left half turn of board 1 has a radius of about 13 cm,
+# and the car needs 16 cm. It swings out, and a third wheel crosses for about 0.2 seconds.
+MORE_WHEELS_ALLOWED = {"1": 3}
+SECONDS_WITH_MORE_WHEELS = 0.4  # for all of them together, in one lap
+
+
+def times_outside(loop):
+    """(first distance, seconds, most wheels) of each time that wheels were outside."""
+    departures, was_outside = [], False
+    for step in loop.steps:
+        if step.wheels_outside:
+            if not was_outside:
+                departures.append([step.distance, 0.0, 0])
+            departures[-1][1] += 1 / config.FRAME_RATE
+            departures[-1][2] = max(departures[-1][2], step.wheels_outside)
+        was_outside = step.wheels_outside > 0
+    return departures
+
+
+def assert_lane_rule(loop):
+    """FR-008, with the known limit of board 1."""
+    most = MORE_WHEELS_ALLOWED.get(loop.track.name, WHEELS_ALLOWED)
+    broken = [(round(distance), round(seconds, 2), wheels)
+              for distance, seconds, wheels in times_outside(loop)
+              if wheels > most or seconds > SECONDS_ALLOWED + 0.5 / config.FRAME_RATE]
+    assert not broken, (f"board {loop.track.name}: (at cm, seconds, wheels outside) {broken}")
+    seconds_with_more = sum(step.wheels_outside > WHEELS_ALLOWED
+                            for step in loop.steps) / config.FRAME_RATE
+    assert seconds_with_more <= SECONDS_WITH_MORE_WHEELS
 
 
 @dataclass(frozen=True)

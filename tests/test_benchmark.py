@@ -1,4 +1,5 @@
 import csv
+import threading
 
 import numpy as np
 import pytest
@@ -103,6 +104,17 @@ def test_drive_without_any_frame_still_fills_every_column():
     assert len(row) == len(benchmark.BenchmarkResult.HEADER)
 
 
+def test_laps_and_lane_exits_come_from_the_simulator(monkeypatch):
+    class CountingSimulator(benchmark.Simulator):
+        def __init__(self, track, clock):
+            super().__init__(track, clock=clock)
+            self.lap_count, self.left_lane_count = 7, 3
+
+    monkeypatch.setattr(benchmark, "Simulator", CountingSimulator)
+    result = benchmark.drive_board("4", 0.1)
+    assert (result.lap_count, result.left_lane_count) == (7, 3)
+
+
 def test_missing_video_is_reported(tmp_path):
     with pytest.raises(FileNotFoundError):
         benchmark.watch_video(tmp_path / "missing.mp4")
@@ -124,3 +136,19 @@ def test_simulated_clock_stands_until_it_is_moved():
     assert clock() == 0.0
     clock.now = 2.5
     assert clock() == 2.5
+
+
+def test_fixed_step_drive_ends_when_the_user_stops_it():
+    clock, stop_requested, recorded = benchmark.SimulatedClock(), threading.Event(), []
+    simulator = benchmark.Simulator(load_track("4"), clock=clock)
+
+    def record(frame):
+        recorded.append(frame.number)
+        if len(recorded) == 3:
+            stop_requested.set()
+
+    run = benchmark.FixedStepRun()
+    benchmark.drive_in_fixed_steps(run, simulator, clock, benchmark.Controller(), record, 60.0,
+                                   stop_requested)
+    assert recorded == [1, 2, 3]
+    assert [result.frame_number for result in run.results] == recorded
