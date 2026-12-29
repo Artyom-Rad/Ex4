@@ -135,3 +135,35 @@ def test_simulated_drive_agrees_with_the_car_model(share, start_speed, speed_com
         simulated = (drives.forward[row, step], drives.right[row, step], drives.heading[row, step])
         assert simulated == pytest.approx(
             (state.position_x, state.position_y, state.heading), abs=1e-4), step
+
+
+# --- Leaving a full turn ------------------------------------------------------
+
+def plan_all(*local_maps):
+    """The steering side (-1, 0 or 1) of one planner for each map in turn."""
+    planner = Planner()
+    return [np.sign(planner.plan(local_map, MOVING, SPEED) - config.STEERING_CENTER)
+            for local_map in local_maps]
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+def test_one_straight_frame_does_not_interrupt_a_turn(side):
+    turn, straight = map_with(line=bend(side)), dashed_map(0.0)
+    long_turn = [turn] * config.PLAN_TURN_FRAMES
+    assert set(plan_all(*long_turn, straight, turn, straight, turn)) == {side}
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+def test_second_straight_frame_ends_a_turn(side):
+    turn, straight = map_with(line=bend(side)), dashed_map(0.0)
+    long_turn = [turn] * config.PLAN_TURN_FRAMES
+    assert plan_all(*long_turn, straight, straight)[-2:] == [side, 0]
+
+
+def test_short_correction_ends_at_once():
+    assert plan_all(map_with(line=bend(1)), dashed_map(0.0)) == [1, 0]
+
+
+def test_change_to_the_other_side_is_not_delayed():
+    long_turn = [map_with(line=bend(1))] * config.PLAN_TURN_FRAMES
+    assert plan_all(*long_turn, map_with(line=bend(-1)))[-1] == -1

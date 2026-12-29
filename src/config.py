@@ -222,6 +222,7 @@ PLAN_OFFSET_FREE = 4.5      # farther from the line than this costs much more,
 PLAN_FAR_OFF_FACTOR = 20.0  # by this factor, so that the car stays in its own lane
 PLAN_HEADING_WEIGHT = 1.5   # for ending in another direction than the line, radians squared
 PLAN_PROGRESS_WEIGHT = 0.06  # for each cm along the line
+PLAN_TURN_FRAMES = 3        # a turn that lasted so many frames ends only if two frames want it
 PLAN_CHANGE_WEIGHT = 0.25   # for changing the steering, against shaking
 
 # --- Speed --------------------------------------------------------------------

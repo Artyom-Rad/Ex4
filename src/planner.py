@@ -39,10 +39,14 @@ class Drives:
 class Planner:
     def __init__(self):
         self._last_choice = 0.0
+        self._turn_frames = 0  # frames in a row with the same full steering
+        self._wanted_straight = False  # the last frame already wanted to end the turn
 
     def plan(self, local_map: LocalMap, car: CarState, speed_command: float,
              speed_factor: float = 1.0, turn_side: float = 0.0) -> float:
         """The steering, from 0 to 100, with which the best drive begins.
+
+        A long turn is ended only if two frames in a row want it.
 
         turn_side is -1 or 1 while a left or right turn is finished without the dashed
         line. The line ahead is only a guess then, so the car just goes on turning.
@@ -59,7 +63,16 @@ class Planner:
                 + config.PLAN_CHANGE_WEIGHT * changes)
         if turn_side:
             cost[CHOICES[:, 0] != turn_side] = np.inf
-        self._last_choice = CHOICES[np.argmin(cost), 0]
+        choice = CHOICES[np.argmin(cost), 0]
+        # The wheels need a moment to turn back, so one wrong frame would spoil a turn.
+        # A short correction may end at once, or the car would weave.
+        wants_straight = choice == 0 and self._turn_frames >= config.PLAN_TURN_FRAMES
+        if wants_straight and not self._wanted_straight:
+            choice = self._last_choice
+        self._wanted_straight = wants_straight
+        self._turn_frames = (0 if choice == 0 else
+                             self._turn_frames + 1 if choice == self._last_choice else 1)
+        self._last_choice = choice
         return steering_from_degrees(
             self._last_choice * largest_wheel_degrees(is_left=self._last_choice < 0))
 
