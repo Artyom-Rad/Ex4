@@ -153,6 +153,277 @@ def test_invalid_detection_is_rejected(bad):
         lane_map().without_false_dashes(bad, START)
 
 
+# --- Pieces of a border close to the car --------------------------------------
+
+def dash_between(near, far):
+    return Dash(point(*near), point(*far))
+
+
+def with_pieces(*dashes, borders=()):
+    """A detection of dashes with any direction, given as Dash objects."""
+    return replace(detection_of(borders=borders), dashes=list(dashes))
+
+
+def ending_border(end, right=6.0):
+    """A map of one straight border that ends about there, without a line."""
+    return map_of(detection_of(borders=border_at(right, end=end)))
+
+
+def last_point(local_map):
+    return local_map.borders_from(START)[:, 0].max()
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["near first", "far first"])
+def test_long_piece_that_touches_a_border_with_one_end_is_removed(reverse):
+    ends = [(10, 5.5), (13, 2.5)]
+    piece = dash_between(*(ends[::-1] if reverse else ends))
+    assert lane_map().without_false_dashes(with_pieces(piece), START).dashes == []
+
+
+@pytest.mark.parametrize("right", [6.0, -6.0], ids=["right", "left"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["near first", "far first"])
+def test_piece_behind_the_end_of_a_border_is_removed(right, reverse):
+    ends = [(9, right), (10.5, right)]
+    piece = dash_between(*(ends[::-1] if reverse else ends))
+    result = ending_border(6, right).without_false_dashes(with_pieces(piece), START)
+    assert result.dashes == []
+
+
+@pytest.mark.parametrize("angle, removed", [(0, True), (60, False)],
+                         ids=["onward", "another direction"])
+def test_piece_behind_an_end_has_to_go_on_in_its_direction(angle, removed):
+    local_map = ending_border(10)
+    end = point(last_point(local_map), 6)
+    # To the inside of the lane for the other direction, with the same gap.
+    way = point(np.cos(np.radians(angle)), -np.sin(np.radians(angle)))
+    seen = with_pieces(Dash(end + 2.5 * way, end + 4.0 * way))
+    result = local_map.without_false_dashes(seen, START)
+    assert (result.dashes == []) == removed
+
+
+@pytest.mark.parametrize("extra, removed", [(-0.3, True), (0.3, False)],
+                         ids=["just within", "too far"])
+def test_gap_behind_the_end_of_a_border_is_limited(extra, removed):
+    local_map = ending_border(6)
+    near = last_point(local_map) + config.MAP_BORDER_GAP_MAX + extra
+    seen = with_pieces(dash_between((near, 6), (near + 1.5, 6)))
+    result = local_map.without_false_dashes(seen, START)
+    assert (result.dashes == []) == removed
+
+
+def test_chain_of_pieces_is_removed_from_the_one_at_the_border():
+    first = dash_between((7, 6), (8.5, 6))
+    second = dash_between((12.5, 6), (14, 6))  # too far from the border itself
+    local_map = ending_border(6)
+    alone = with_pieces(second)
+    assert local_map.without_false_dashes(alone, START) is alone
+    both = with_pieces(first, second)
+    assert local_map.without_false_dashes(both, START).dashes == []
+
+
+def test_true_dash_on_the_remembered_line_is_kept_near_the_end_of_a_border():
+    border = border_at(2, end=6)
+    seen = with_pieces(dash_between((8, 2), (10, 2)))
+    without_line = map_of(detection_of(borders=border))
+    assert without_line.without_false_dashes(seen, START).dashes == []
+    with_line = map_of(detection_of(dashes=[(8, 0), (13, 0)], borders=border))
+    assert with_line.without_false_dashes(seen, START) is seen
+
+
+@pytest.mark.parametrize("extra, removed", [(-0.5, True), (0.5, False)],
+                         ids=["reached", "not reached"])
+def test_only_a_dash_that_is_reached_can_be_a_piece(extra, removed):
+    near = np.sqrt((config.REACHED_DISTANCE + extra) ** 2 - 6 ** 2)
+    seen = with_pieces(dash_between((near, 6), (near + 1.5, 6)))
+    # Behind the end of the border, so only the rule for pieces can remove it.
+    result = ending_border(11).without_false_dashes(seen, START)
+    assert (result.dashes == []) == removed
+
+
+def test_removed_piece_is_remembered_as_a_border_and_the_input_is_not_changed():
+    local_map = ending_border(6)
+    piece = dash_between((9, 6), (10.5, 6))
+    seen = with_pieces(piece, borders=border_at(-6, end=3))
+    points_before = seen.border_points.copy()
+
+    result = local_map.without_false_dashes(seen, START)
+
+    assert seen.dashes == [piece]
+    np.testing.assert_array_equal(seen.border_points, points_before)
+    np.testing.assert_array_equal(result.border_points, points_before)
+    added = result.border_pieces
+    assert added[0] == pytest.approx((9, 6))
+    assert added[-1] == pytest.approx((10.5, 6))
+    assert np.linalg.norm(np.diff(added, axis=0), axis=1).max() < 0.5
+    forward, right = local_map.borders_from(START).T
+    assert ((forward >= 9) & (forward <= 10.5) & np.isclose(right, 6)).any()
+
+
+def test_piece_is_forgotten_together_with_its_border():
+    """A true dash that was taken for a piece must not prove itself in every new frame."""
+    local_map = ending_border(6)
+    seen = with_pieces(dash_between((9, 6), (10.5, 6)))
+    for moment in np.arange(FRAME, config.MAP_MEMORY - FRAME, FRAME):
+        local_map.forget_old(moment)
+        assert local_map.without_false_dashes(seen, START).dashes == []
+    local_map.forget_old(config.MAP_MEMORY + 0.01)
+    assert local_map.without_false_dashes(seen, START) is seen
+    assert len(local_map.borders_from(START)) == 0
+
+
+@pytest.mark.parametrize("extra, removed", [(-0.2, True), (0.2, False)],
+                         ids=["behind the end", "beside it"])
+def test_piece_may_lie_only_a_little_to_the_side(extra, removed):
+    side = config.MAP_BORDER_SIDE_MAX + extra
+    seen = with_pieces(dash_between((9.5, 6 - side), (11.5, 6 - side)))
+    result = ending_border(6).without_false_dashes(seen, START)
+    assert (result.dashes == []) == removed
+
+
+def test_long_dash_on_the_remembered_line_is_kept():
+    """Its middle is far from the remembered points, but not from the line between them."""
+    seen = with_pieces(dash_between((7, 2), (13, 2)))
+    border = border_at(2, end=5)
+    local_map = map_of(replace(detection_of(borders=border),
+                               dashes=[dash_between((7, 2), (13, 2))]))
+    assert local_map.without_false_dashes(seen, START) is seen
+    without_line = map_of(detection_of(borders=border))
+    assert without_line.without_false_dashes(seen, START).dashes == []
+
+
+# --- The dash length of the board ---------------------------------------------
+
+def learned(local_map, length=4.0, count=config.MAP_DASHES_MIN):
+    """The same map, after so many sure dashes of this length."""
+    for number in range(count):
+        car = CarState(number * config.MAP_LEARN_STEP, 0.0, 0.0)
+        local_map.learn_dash_length(with_pieces(dash_between((8, 0), (8 + length, 0))), car)
+    return local_map
+
+
+def row_behind_border(length=3.0, gap=0.5, count=3, right=9.0):
+    """A row of dashes on the other side of the right border, as far as borders are sure."""
+    starts = [7 + number * (length + gap) for number in range(count)]
+    return [dash_between((start, right), (start + length, right)) for start in starts]
+
+
+def test_piece_longer_than_the_dashes_is_removed_with_all_that_follows():
+    """On 29 December a 6.6 cm piece of a border and the one behind it bent the line."""
+    too_long = dash_between((7, 0), (13.6, 0))
+    behind = dash_between((14.5, 0), (15.5, 0))
+    seen = with_pieces(too_long, behind)
+    assert lane_map().without_false_dashes(seen, START) is seen  # the length is not known
+    assert learned(lane_map()).without_false_dashes(seen, START).dashes == []
+
+
+@pytest.mark.parametrize("count, removed", [(config.MAP_DASHES_MIN - 1, False),
+                                            (config.MAP_DASHES_MIN, True)])
+def test_length_is_used_only_after_enough_dashes(count, removed):
+    seen = with_pieces(dash_between((7, 0), (13.6, 0)))
+    result = learned(lane_map(), count=count).without_false_dashes(seen, START)
+    assert (result.dashes == []) == removed
+
+
+def test_a_little_longer_dash_is_kept():
+    length = 4.0 * config.MAP_DASH_TOO_LONG - 0.1
+    seen = with_pieces(dash_between((8, 0), (8 + length, 0)))
+    assert learned(lane_map()).without_false_dashes(seen, START) is seen
+
+
+def test_cut_and_far_dashes_do_not_teach_the_length():
+    local_map = lane_map()
+    cut = Dash(point(8, 0), point(9, 0), is_cut=True)
+    far = dash_between((30, 0), (31, 0))
+    for number in range(config.MAP_DASHES_MIN):
+        car = CarState(number * config.MAP_LEARN_STEP, 0.0, 0.0)
+        local_map.learn_dash_length(with_pieces(cut, far), car)
+    seen = with_pieces(dash_between((7, 0), (13.6, 0)))
+    assert local_map.without_false_dashes(seen, START) is seen
+
+
+def test_standing_car_does_not_count_the_same_dash_again():
+    local_map = lane_map()
+    for _number in range(2 * config.MAP_DASHES_MIN):
+        local_map.learn_dash_length(with_pieces(dash_between((8, 0), (9, 0))), START)
+    seen = with_pieces(dash_between((8, 0), (12, 0)))
+    assert local_map.without_false_dashes(seen, START) is seen
+
+
+def test_long_piece_far_away_is_kept():
+    """Far away true dashes run together."""
+    seen = with_pieces(dash_between((8, 0), (12, 0)), dash_between((18, 0), (25, 0)))
+    assert learned(lane_map()).without_false_dashes(seen, START) is seen
+
+
+def test_too_long_piece_is_reported_but_not_remembered_as_a_border():
+    local_map = learned(lane_map())
+    known = len(local_map.borders_from(START))
+    seen = with_pieces(dash_between((7, 0), (13.6, 0)))
+    assert len(local_map.without_false_dashes(seen, START).border_pieces)
+    assert len(local_map.borders_from(START)) == known
+
+
+# --- A row of dashes behind the border that the car has crossed ----------------
+
+LONG_BORDERS = border_at(-6, end=40) + border_at(6, end=40)
+
+
+def long_lane_map(borders=()):
+    """A lane whose borders go on beside the whole row of dashes."""
+    return map_of(detection_of(dashes=[(8, 0), (13, 0)], borders=LONG_BORDERS + list(borders)))
+
+
+CAR_ACROSS = CarState(0.0, -7.0, 0.0)  # behind the left border at -6
+
+
+def old_line_map(borders=()):
+    """The line that is remembered ends behind another border, so it proves nothing."""
+    return map_of(detection_of(dashes=[(8, -14), (13, -14)],
+                               borders=border_at(-6, end=40) + list(borders)))
+
+
+def lane_row(length=3.0, right=7.0, **others):
+    """The dashes in the middle of the lane, as a car at CAR_ACROSS sees them."""
+    return row_behind_border(length=length, right=right, **others)
+
+
+def test_row_behind_the_border_that_was_crossed_is_our_line():
+    seen = with_pieces(*lane_row())
+    assert old_line_map().without_false_dashes(seen, CAR_ACROSS).dashes == []  # length not known
+    assert learned(old_line_map()).without_false_dashes(seen, CAR_ACROSS) is seen
+
+
+def test_row_behind_a_border_is_removed_for_a_car_in_its_lane():
+    """The edge of the board can look like a row of dashes with the right length."""
+    seen = with_pieces(*row_behind_border())
+    assert learned(long_lane_map()).without_false_dashes(seen, START).dashes == []
+
+
+def test_only_the_part_of_the_row_before_the_next_border_is_used():
+    beyond = dash_between((18.5, 15), (21, 15))
+    row = lane_row()
+    local_map = learned(old_line_map(borders=border_at(4, end=40)))
+    result = local_map.without_false_dashes(with_pieces(*row, beyond), CAR_ACROSS)
+    assert [tuple(dash.near) for dash in result.dashes] == [tuple(dash.near) for dash in row]
+
+
+@pytest.mark.parametrize("dashes", [
+    lane_row(count=2),
+    lane_row(length=1.5),
+    lane_row(count=2) + [dash_between((13.5, 7), (19, 7))],
+    lane_row(right=1.5),
+], ids=["too few", "too short", "with a long piece", "on the border"])
+def test_other_rows_behind_a_border_are_removed(dashes):
+    seen = with_pieces(*dashes)
+    assert learned(old_line_map()).without_false_dashes(seen, CAR_ACROSS).dashes == []
+
+
+def test_row_behind_two_borders_is_another_part_of_the_track():
+    local_map = learned(old_line_map(borders=border_at(-3, end=40)))
+    seen = with_pieces(*lane_row())
+    assert local_map.without_false_dashes(seen, CAR_ACROSS).dashes == []
+
+
 # --- LocalMap.is_outside and forget_old ----------------------------------------
 
 @pytest.mark.parametrize("right, expected", [(0.0, False), (3.0, False),

@@ -72,6 +72,8 @@ class Detection:
     # For measuring the motion: line pixels close to the car, and the room above the horizon.
     motion_points: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
     room: Optional[np.ndarray] = None
+    # Points of border pieces that looked like dashes. The local map finds them.
+    border_pieces: np.ndarray = field(default_factory=lambda: np.empty((0, 2)))
     # Finds the lane and border_ahead without the dashes. Called only if it is needed.
     walk_between_borders: Callable = lambda: ([], None)
 

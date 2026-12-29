@@ -179,6 +179,14 @@ MAP_BEND_RADIUS_MIN = 9.0   # the line is not continued with a tighter bend
 # Only borders that were seen from close by can tell this. Far away, dashes run together.
 MAP_SURE_DISTANCE = 18.0    # from the car to the border, when it was seen
 MAP_DASH_TO_BORDER = 1.2    # a true dash is never closer to a border than this, in cm
+MAP_BORDER_GAP_MAX = 6.0    # a piece up to this far behind the end of a border can continue it,
+MAP_BORDER_SIDE_MAX = 1.5   # and it lies up to this far beside the straight way on
+MAP_DASHES_COMPARED = 200   # so many dashes tell how long the dashes of this board are
+MAP_DASHES_MIN = 20         # with fewer the length is not known yet
+MAP_LEARN_STEP = 2.0        # cm that the car drives before it measures dashes again
+MAP_DASH_TOO_LONG = 1.25    # a piece longer than the long dashes by this factor is a border
+MAP_ROW_DASHES = 3          # so many dashes in a row are our line, also behind one border
+MAP_ROW_SHORTEST = 0.5      # if none is shorter than this share of the usual length
 MAP_CAR_TO_BORDER = 2.5     # from the middle of a car that is surely in the lane, in cm
 MAP_CROSSING_DISTANCE = 0.7  # a way that comes closer to a border than this crosses it
 # Dashes with a border on both sides, this far from each other, look like our lane.

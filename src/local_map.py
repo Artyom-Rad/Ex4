@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from dataclasses import replace
 from typing import Optional
 
 import cv2
@@ -16,7 +17,7 @@ import numpy as np
 
 import config
 from car_model import CarState
-from detection import Detection
+from detection import Dash, Detection
 
 
 CAR_MIDDLE = np.array([config.WHEELBASE / 2, 0.0])
@@ -28,24 +29,84 @@ class LocalMap:
         self._memory = memory
         self._borders = deque()  # (time, points) of each frame
         self._sure_borders = deque()  # the same, only points that were close to the car
+        # Pieces of a border that looked like dashes, with the time of the border they continue.
+        self._pieces = []
         self._line = np.empty((0, 2))  # the middle of the lane, in driving order
         self._line_seen_at = -math.inf
+        # In cm, from frames that surely showed our lane. They belong to the board, so they
+        # are not forgotten with time.
+        self._dash_lengths = deque(maxlen=config.MAP_DASHES_COMPARED)
+        self._learned_from = None  # where the car was then
+        self._usual_dash = self._longest_dash = None  # in cm, None until enough are known
 
     def forget_old(self, captured_at: float) -> None:
         """Forget what was seen too long before this frame. Also needed before the first use."""
         for borders in (self._borders, self._sure_borders):
             while borders and captured_at - borders[0][0] >= self._memory:
                 borders.popleft()
+        self._pieces = [(moment, points) for moment, points in self._pieces
+                        if captured_at - moment < self._memory]
         if captured_at - self._line_seen_at >= self._memory:
             self._line = np.empty((0, 2))
+
+    def learn_dash_length(self, detection: Detection, seen_from: CarState) -> None:
+        """Remember how long the dashes of this board are, from a frame that shows our lane."""
+        place = np.array([seen_from.position_x, seen_from.position_y])
+        # A slow or standing car would count the same few dashes again and again.
+        if (self._learned_from is not None
+                and math.dist(place, self._learned_from) < config.MAP_LEARN_STEP):
+            return
+        self._learned_from = place
+        self._dash_lengths.extend(
+            math.dist(dash.near, dash.far) for dash in detection.dashes
+            if not dash.is_cut and np.linalg.norm(dash.middle) < config.MAP_SURE_DISTANCE)
+        if len(self._dash_lengths) >= config.MAP_DASHES_MIN:
+            self._usual_dash, long_dash = np.percentile(self._dash_lengths, (50, 90))
+            self._longest_dash = config.MAP_DASH_TOO_LONG * long_dash
+
+    def _is_too_long(self, dash: Dash) -> bool:
+        """True for a piece close to the car that is longer than the dashes of this board.
+
+        Far away true dashes run together.
+        """
+        return (self._longest_dash is not None
+                and np.linalg.norm(dash.middle) < config.MAP_SURE_DISTANCE
+                and math.dist(dash.near, dash.far) > self._longest_dash)
+
+    def _row_behind_border(self, dashes: list, borders: np.ndarray) -> list:
+        """The dashes that are our line although a border lies in between, or none.
+
+        A car that left the lane sees its line behind the border that it crossed. Behind
+        two borders it would be another part of the track. The edge of the board also looks
+        like a row, but its pieces have other lengths than the dashes of this board.
+        """
+        if (self._usual_dash is None or any(self._is_too_long(dash) for dash in dashes)
+                or np.linalg.norm(dashes[0].near) > config.REACHED_DISTANCE
+                or _count_crossed(CAR_MIDDLE, dashes[0].middle, borders) > 1):
+            return []
+        row = []
+        for dash in dashes:
+            if (min(_gap(point, borders) for point in (dash.near, dash.middle, dash.far))
+                    < config.MAP_DASH_TO_BORDER
+                    or (row and _crosses(row[-1].middle, dash.middle, borders))):
+                break
+            row.append(dash)
+        lengths = [math.dist(dash.near, dash.far)
+                   for dash in row[:config.MAP_ROW_DASHES] if not dash.is_cut]
+        is_regular = (len(row) >= config.MAP_ROW_DASHES
+                      and len(lengths) >= config.MAP_ROW_DASHES - 1
+                      and min(lengths) >= config.MAP_ROW_SHORTEST * self._usual_dash)
+        return row if is_regular else []
 
     def without_false_dashes(self, detection: Detection, seen_from: CarState) -> Detection:
         """The detection without dashes that cannot belong to our lane.
 
         A piece of a border, the edge of the board, or a drawing in its corner can look
-        like a dash. The remembered lines show that it lies on a border or behind one.
+        like a dash. The remembered lines show that it lies on a border or behind one, and
+        the other dashes of the board show that it is too long.
         """
-        borders = _seen_from(seen_from, self._sure_borders)
+        known = [*self._sure_borders, *self._pieces]
+        borders = _seen_from(seen_from, known)
         if not detection.dashes or not len(borders):
             return detection
         # A dash is reached from the nearest point of the line, or from a car in the lane.
@@ -54,20 +115,44 @@ class LocalMap:
         is_in_lane = (not self.is_outside(seen_from)
                       and _gap(CAR_MIDDLE, borders) >= config.MAP_CAR_TO_BORDER)
         car_in_lane = [CAR_MIDDLE] if is_in_lane or not len(line) else []
-        dashes = [dash for dash in detection.dashes
-                  if _gap(dash.middle, borders) >= config.MAP_DASH_TO_BORDER
+        spaced_line = _evenly_spaced(line)
+        moments = np.repeat([moment for moment, points in known],
+                            [len(points) for moment, points in known])
+        dashes, pieces = [], []
+        for dash in detection.dashes:
+            if _is_border_piece(dash, borders, spaced_line):
+                # A border that breaks into pieces goes on from piece to piece, so this one
+                # helps to recognize the next. It is forgotten together with the border that
+                # it continues. With a time of its own, a true dash that was taken for a
+                # piece would prove itself to be one in every new frame.
+                moment = moments[np.linalg.norm(borders - dash.middle, axis=1).argmin()]
+                piece = _points_between(dash.near, dash.far)
+                pieces.append(piece)
+                self._pieces.append((moment, seen_from.to_board(piece)))
+                borders = np.vstack([borders, piece])
+                moments = np.append(moments, np.full(len(piece), moment))
+            elif self._is_too_long(dash):
+                # The dashes behind it were only found by following it. It is not remembered
+                # as a border, because a true dash can be longer than all others.
+                pieces.append(_points_between(dash.near, dash.far))
+                break
+            elif (_gap(dash.middle, borders) >= config.MAP_DASH_TO_BORDER
                   and any(not _crosses(start, dash.middle, borders)
-                          for start in _nearest(line, dash.middle) + car_in_lane)]
+                          for start in _nearest(line, dash.middle) + car_in_lane)):
+                dashes.append(dash)
+        if not is_in_lane and not pieces and len(dashes) < len(detection.dashes):
+            dashes = self._row_behind_border(detection.dashes, borders) or dashes
         if len(dashes) == len(detection.dashes):
             return detection
-        return detection.with_dashes(dashes)
+        return replace(detection.with_dashes(dashes),
+                       border_pieces=np.vstack([np.empty((0, 2)), *pieces]))
 
     def is_outside(self, car: CarState) -> Optional[bool]:
         """True if a remembered border lies between the car and the remembered line.
 
         None if the line is unknown or too far away to tell.
         """
-        borders = _seen_from(car, self._sure_borders)
+        borders = _seen_from(car, [*self._sure_borders, *self._pieces])
         if not len(borders) or not len(self._line):
             return None
         line = car.to_car(self._line)
@@ -112,7 +197,7 @@ class LocalMap:
         With one visible border, its wrong side can look like the lane.
         """
         centers = [place.center for place in detection.lane]
-        borders = _seen_from(seen_from, self._sure_borders)
+        borders = _seen_from(seen_from, [*self._sure_borders, *self._pieces])
         if not len(borders) or not len(self._line):
             return centers
         line = seen_from.to_car(self._line)
@@ -125,7 +210,7 @@ class LocalMap:
 
     def borders_from(self, car: CarState) -> np.ndarray:
         """All remembered border points, as (forward, right) from the car."""
-        return _seen_from(car, self._borders)
+        return _seen_from(car, [*self._borders, *self._pieces])
 
     def line_from(self, car: CarState,
                   borders: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
@@ -148,7 +233,7 @@ class LocalMap:
         return np.vstack([from_car[max(0, nearest - 2):], _continuation(from_car, borders)])
 
 
-def _seen_from(car: CarState, borders: deque) -> np.ndarray:
+def _seen_from(car: CarState, borders) -> np.ndarray:
     if not borders:
         return np.empty((0, 2))
     return car.to_car(np.vstack([points for moment, points in borders]))
@@ -157,6 +242,46 @@ def _seen_from(car: CarState, borders: deque) -> np.ndarray:
 def _gap(point: np.ndarray, borders: np.ndarray) -> float:
     """The distance from a point to the nearest border."""
     return float(np.linalg.norm(borders - point, axis=1).min())
+
+
+def _is_border_piece(dash: Dash, borders: np.ndarray, line: np.ndarray) -> bool:
+    """True if a dash close to the car touches a border, or goes on where a border ends.
+
+    A dash that continues the remembered line is a true one. Far away this cannot be told,
+    because true dashes run together with a border there.
+    """
+    if (np.linalg.norm(dash.near) > config.REACHED_DISTANCE
+            or (len(line) and _gap(dash.middle, line) <= config.MAP_JOIN_DISTANCE)):
+        return False
+    if min(_gap(point, borders)
+           for point in (dash.near, dash.middle, dash.far)) < config.MAP_DASH_TO_BORDER:
+        return True
+    near = min((dash.near, dash.far), key=lambda point: _gap(point, borders))
+    end = _nearest(borders, near)[0]
+    if math.dist(end, near) > config.MAP_BORDER_GAP_MAX:
+        return False
+    steps = end - borders
+    gaps = np.linalg.norm(steps, axis=1)
+    is_before = (gaps > config.BORDER_END_SKIPPED) & (gaps < config.BORDER_END_LENGTH)
+    if not is_before.any():
+        return False
+    # In the middle of a border the points on both sides cancel each other.
+    direction = (steps[is_before] / gaps[is_before, np.newaxis]).mean(axis=0)
+    strength = np.linalg.norm(direction)
+    if strength <= config.BORDER_END_ONE_SIDED:
+        return False
+    onward = dash.middle - end
+    ahead = onward @ direction / strength
+    # A true dash beside a bent border is also ahead of its end, but farther to the side.
+    aside = abs(onward[0] * direction[1] - onward[1] * direction[0]) / strength
+    return bool(aside <= config.MAP_BORDER_SIDE_MAX
+                and aside <= ahead * math.tan(math.radians(config.BORDER_PIECE_ANGLE)))
+
+
+def _points_between(start: np.ndarray, end: np.ndarray) -> np.ndarray:
+    """Points on the way between two points, as dense as the pixels of a border."""
+    count = 2 + int(math.dist(start, end) * config.GROUND_PIXELS_PER_CM)
+    return np.linspace(start, end, count)
 
 
 def _nearest(line: np.ndarray, point: np.ndarray) -> list:
@@ -172,6 +297,14 @@ def _crosses(start: np.ndarray, end: np.ndarray, borders: np.ndarray) -> bool:
     shares = np.clip((borders - start) @ way / max(way @ way, 1e-9), 0.0, 1.0)
     gaps = np.linalg.norm(start + shares[:, np.newaxis] * way - borders, axis=1)
     return bool(gaps.min() < config.MAP_CROSSING_DISTANCE)
+
+
+def _count_crossed(start: np.ndarray, end: np.ndarray, borders: np.ndarray) -> int:
+    """How many border lines lie on the way between two points."""
+    way = np.linspace(start, end, 2 + int(2 * math.dist(start, end)))
+    gaps = np.linalg.norm(way[:, np.newaxis] - borders, axis=2).min(axis=1)
+    is_on_border = gaps < config.MAP_CROSSING_DISTANCE
+    return int(is_on_border[0]) + int((is_on_border[1:] & ~is_on_border[:-1]).sum())
 
 
 def _replace_part(line: np.ndarray, seen: np.ndarray) -> np.ndarray:

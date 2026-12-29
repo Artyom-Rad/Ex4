@@ -77,10 +77,13 @@ class Controller:
         self._note_lane(detection, seen_from, captured_at)
         if self._lane_frames < config.SURE_FRAMES:
             detection = self._map.without_false_dashes(detection, seen_from)
+        else:
+            self._map.learn_dash_length(detection, seen_from)
         self.used_detection = detection
         drive_from = self._motion.advance_to(now + config.COMMAND_DELAY)
 
-        if detection.sees_dashed_line or detection.sees_borders:
+        if (detection.sees_dashed_line or detection.sees_borders
+                or len(detection.border_pieces)):
             self._any_line_seen_at = captured_at
         is_turning = abs(self._turned_degrees(now, drive_from)) > config.TURNING_DEGREES
         self.state = self._next_state(detection, captured_at, is_turning)
