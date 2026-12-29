@@ -6,7 +6,7 @@ import pytest
 import config
 from car_model import CarState
 from detection import Dash, Detection, LanePoint
-from local_map import LocalMap
+from local_map import LocalMap, _replace_part
 
 START = CarState(0.0, 0.0, 0.0)
 
@@ -156,6 +156,66 @@ def test_far_dashed_line_is_used_only_without_borders(has_borders, right):
 def test_line_that_is_too_short_gives_none(length, is_known):
     line = map_of(detection_of(dashes=[((8, 0), (8 + length, 0))])).line_from(START)
     assert (line is not None) == is_known
+
+
+# --- A rest of the old line that turns away -----------------------------------
+
+def bent_line(angle):
+    """A point for each cm: 20 cm along x, then 10 cm turned by angle degrees."""
+    straight = np.column_stack([np.arange(0.0, 21.0), np.zeros(21)])
+    way = np.array([math.cos(math.radians(angle)), math.sin(math.radians(angle))])
+    return np.vstack([straight, straight[-1] + np.arange(1.0, 11.0)[:, None] * way])
+
+
+SEEN = np.column_stack([np.arange(0.0, 21.0, 4.0), np.zeros(6)])
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+@pytest.mark.parametrize("angle", [80.0, config.MAP_REST_ANGLE + 1, 150.0])
+def test_rest_that_turns_away_sharply_is_dropped(side, angle):
+    assert _replace_part(bent_line(side * angle), SEEN) == pytest.approx(SEEN)
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+@pytest.mark.parametrize("angle", [0.0, 30.0, config.MAP_REST_ANGLE - 1])
+def test_rest_that_bends_gently_is_kept(side, angle):
+    old = bent_line(side * angle)
+    assert _replace_part(old, SEEN) == pytest.approx(np.vstack([SEEN, old[21:]]))
+
+
+@pytest.mark.parametrize("length", [1, 2])
+def test_short_rest_that_turns_away_is_dropped(length):
+    old = bent_line(90.0)[:21 + length]
+    assert _replace_part(old, SEEN) == pytest.approx(SEEN)
+
+
+@pytest.mark.parametrize("angle", [30.0, 90.0])
+def test_single_seen_point_keeps_the_rest(angle):
+    """One point has no direction, so nothing can turn away from it."""
+    old = bent_line(angle)
+    line = _replace_part(old, old[20:21])
+    assert line == pytest.approx(old)
+
+
+def test_frame_with_a_single_lane_center_does_not_crash():
+    local_map = map_of(detection_of(dashes=straight_dashes(2)))
+    local_map.add(detection_of(lane=[(14, 2)]), START, 0.04)
+    assert local_map.line_from(START)[:, 1] == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["right", "left"])
+def test_true_dashes_remove_a_false_bend_of_the_line(side):
+    local_map = map_of(detection_of(lane=bent_line(side * 90.0)[8:]),
+                       detection_of(dashes=straight_dashes(0, starts=(8, 14, 18))))
+    line = local_map.line_from(START)
+    assert line[:, 1] == pytest.approx(0.0)
+
+
+def test_one_short_crooked_dash_does_not_drop_a_correct_rest():
+    old = np.array([(forward, 0.0) for forward in (14, 16, 18, 20, 22, 23.5, 25, 26.5)])
+    seen = np.array([(16.0, 0.0), (18.0, 0.0), (20.0, 0.0), (20.35, 0.7)])
+    line = _replace_part(old, seen)
+    assert line == pytest.approx(np.vstack([old[:1], seen, old[4:]]))
 
 
 # --- The continuation and the passed part -------------------------------------

@@ -212,7 +212,7 @@ class LineDetector:
         """Sort the connected pieces into possible dashes and border lines."""
         count, labels, stats = cv2.connectedComponentsWithStats(line_mask)[:3]
         border_mask = np.zeros(line_mask.shape, bool)
-        candidates = []
+        candidates, border_ends = [], []
         for label in range(1, count):
             left, top, width, height = stats[label, :4]
             window = (slice(top, top + height), slice(left, left + width))
@@ -227,7 +227,8 @@ class LineDetector:
                     candidates.append(dash)
                 elif size >= config.BORDER_LENGTH_MIN:
                     border_mask[window] |= is_piece
-        return candidates, border_mask
+                    border_ends += _ends_of_border(points)
+        return _without_border_pieces(candidates, border_ends), border_mask
 
     def _join_dashes(self, candidates: list, border_mask: np.ndarray) -> list:
         """The dashes of our lane, in driving order.
@@ -363,6 +364,56 @@ def _as_dash(points: np.ndarray, is_cut: bool) -> Optional[Dash]:
     margin = 0.2  # average the last 2 mm of each end
     return Dash(points[along <= along.min() + margin].mean(axis=0),
                 points[along >= along.max() - margin].mean(axis=0), is_cut)
+
+
+def _ends_of_border(points: np.ndarray) -> list:
+    """The ends of a border as (end, direction in which it would go on).
+
+    The end near the car is left out, because pieces break off only far away.
+    """
+    ends = []
+    forward, right = points.T
+    nearest_to_car = points[np.linalg.norm(points, axis=1).argmin()]
+    for index in {int(forward.argmax()), int(right.argmin()), int(right.argmax())}:
+        end = points[index]
+        if math.dist(end, nearest_to_car) < config.BORDER_END_LENGTH:
+            continue
+        steps = end - points
+        gaps = np.linalg.norm(steps, axis=1)
+        is_before = (gaps > config.BORDER_END_SKIPPED) & (gaps < config.BORDER_END_LENGTH)
+        if not is_before.any():
+            continue
+        # In the middle of a border the points on both sides cancel each other.
+        direction = (steps[is_before] / gaps[is_before, np.newaxis]).mean(axis=0)
+        if np.linalg.norm(direction) > config.BORDER_END_ONE_SIDED:
+            ends.append((end, _unit(direction)))
+    return ends
+
+
+def _without_border_pieces(candidates: list, border_ends: list) -> list:
+    """The possible dashes without small pieces that continue the end of a border."""
+    remaining, ends = list(candidates), list(border_ends)
+    while ends:
+        end, direction = ends.pop()
+        pieces = [dash.reversed() if math.dist(dash.far, end) < math.dist(dash.near, end)
+                  else dash for dash in remaining]
+        matches = [index for index, piece in enumerate(pieces)
+                   if _continues_border(piece, end, direction)]
+        if matches:
+            nearest = min(matches, key=lambda index: math.dist(pieces[index].near, end))
+            piece = pieces[nearest]
+            del remaining[nearest]
+            # The next piece can continue this one.
+            ends.append((piece.far, _unit(_unit(piece.middle - end) + direction)))
+    return remaining
+
+
+def _continues_border(piece: Dash, end: np.ndarray, direction: np.ndarray) -> bool:
+    """True for a small piece close behind the end of a border, in its direction."""
+    return (math.dist(piece.near, end) <= config.BORDER_GAP_MAX
+            and math.dist(piece.near, piece.far) <= config.BORDER_PIECE_MAX
+            and _unit(piece.middle - end) @ direction
+            >= math.cos(math.radians(config.BORDER_PIECE_ANGLE)))
 
 
 def _lane_point(left, right, to_right: np.ndarray, half_width: float) -> Optional[LanePoint]:

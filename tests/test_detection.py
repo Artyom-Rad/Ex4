@@ -9,7 +9,7 @@ import pytest
 
 import config
 from camera_model import CameraModel
-from detection import CAR_FRONT, LineDetector
+from detection import CAR_FRONT, Dash, LineDetector, _ends_of_border, _without_border_pieces
 from car_model import CarState
 from simulator import SimulatedCamera
 from track import TRACKS_FOLDER, Track, load_track
@@ -416,3 +416,141 @@ def test_border_points_are_ground_points_of_the_border(detector):
 def test_picture_without_borders_has_no_border_points(detector):
     detection = detector.detect(picture_of_lines())
     assert detection.border_points.shape == (0, 2)
+
+
+# --- Small pieces behind the end of a border ----------------------------------
+
+# A border on the right that ends 18 cm ahead, and small pieces that go on from it.
+BROKEN_BORDER = ((24, 39), (38, 39))
+PIECES = [((start, 39), (start + 0.8, 39)) for start in (40, 43, 46)]
+
+
+def test_small_pieces_behind_the_end_of_a_border_are_not_dashes(detector):
+    detection = detector.detect(picture_of_lines([BROKEN_BORDER], PIECES))
+    assert detection.sees_borders
+    assert not detection.sees_dashed_line
+
+
+def test_the_same_pieces_are_dashes_without_the_border(detector):
+    assert detector.detect(picture_of_lines(dashes=PIECES)).sees_dashed_line
+
+
+def test_dashes_in_the_lane_beside_the_end_of_a_border_stay(detector):
+    dashes = [((start, 35), (start + 2, 35)) for start in (28, 34, 40)]
+    detection = detector.detect(picture_of_lines([((24, 41), (38, 41))], dashes))
+    assert detection.sees_borders
+    assert len(detection.dashes) == len(dashes)
+
+
+END = np.array([20.0, 5.0])
+ONWARD = np.array([1.0, 0.0])
+
+
+def piece(gap, length=1.0, angle=0.0):
+    """A dash that starts gap cm from the end of a border, at an angle to its direction."""
+    way = np.array([math.cos(math.radians(angle)), math.sin(math.radians(angle))])
+    return Dash(END + gap * way, END + (gap + length) * way)
+
+
+def is_removed(candidate):
+    return _without_border_pieces([candidate], [(END, ONWARD)]) == []
+
+
+@pytest.mark.parametrize("gap, length, angle", [
+    (1.0, 1.0, 0.0),
+    (config.BORDER_GAP_MAX - 0.01, 1.0, 0.0),
+    (1.0, config.BORDER_PIECE_MAX - 0.01, 0.0),
+    (1.0, 1.0, config.BORDER_PIECE_ANGLE - 1),
+    (1.0, 1.0, 1 - config.BORDER_PIECE_ANGLE),
+], ids=["close", "largest gap", "longest", "bent right", "bent left"])
+def test_piece_that_continues_a_border_is_removed(gap, length, angle):
+    assert is_removed(piece(gap, length, angle))
+
+
+@pytest.mark.parametrize("gap, length, angle", [
+    (config.BORDER_GAP_MAX + 0.01, 1.0, 0.0),
+    (1.0, config.BORDER_PIECE_MAX + 0.01, 0.0),
+    (1.0, 1.0, config.BORDER_PIECE_ANGLE + 1),
+    (1.0, 1.0, -config.BORDER_PIECE_ANGLE - 1),
+    (1.0, 1.0, 180.0),
+], ids=["too far", "too long", "turned right", "turned left", "back over the border"])
+def test_piece_that_does_not_continue_a_border_stays(gap, length, angle):
+    assert not is_removed(piece(gap, length, angle))
+
+
+def test_order_of_the_two_ends_of_a_piece_does_not_matter():
+    assert is_removed(piece(1.0).reversed())
+
+
+def test_chain_of_pieces_is_removed_in_any_order():
+    # Only the first one is close enough to the border itself.
+    chain = [piece(gap) for gap in (9.0, 1.0, 13.0, 5.0)]
+    assert _without_border_pieces(chain, [(END, ONWARD)]) == []
+
+
+def test_chain_stops_at_a_gap_that_is_too_large():
+    first, second = piece(1.0), piece(2.0 + config.BORDER_GAP_MAX + 0.1)
+    assert _without_border_pieces([first, second], [(END, ONWARD)]) == [second]
+
+
+def test_nothing_is_removed_without_a_border():
+    pieces = [piece(1.0), piece(4.0)]
+    assert _without_border_pieces(pieces, []) == pieces
+    assert _without_border_pieces([], [(END, ONWARD)]) == []
+
+
+def test_given_lists_are_not_changed():
+    candidates, ends = [piece(1.0)], [(END, ONWARD)]
+    _without_border_pieces(candidates, ends)
+    assert len(candidates) == 1 and len(ends) == 1
+
+
+def test_far_end_of_a_border_points_onward():
+    forward = np.arange(10.0, 20.1, 0.25)
+    border = np.column_stack([forward, 0.5 * forward])
+    far_end = np.array([20.0, 10.0])
+    directions = [direction for end, direction in _ends_of_border(border)
+                  if np.array_equal(end, far_end)]
+    assert directions
+    assert directions[0] == pytest.approx(far_end / np.linalg.norm(far_end))
+
+
+def test_border_that_is_too_short_to_have_a_direction_has_no_ends():
+    assert _ends_of_border(np.array([[10.0, 0.0], [10.5, 0.0]])) == []
+
+
+def border_points(forward, right):
+    """The points of a border that is two points wide, along the given middle."""
+    return np.column_stack([np.repeat(forward, 2),
+                            np.repeat(right, 2) + np.tile([0.0, 0.25], len(right))])
+
+
+def dashes_at(*ends):
+    return [Dash(np.array(near, float), np.array(far, float)) for near, far in ends]
+
+
+def test_dashes_between_the_car_and_a_far_piece_of_border_stay():
+    """The end of a border near the car is left out."""
+    def on_line(forward):
+        return (forward, 0.1 * (forward - 24))
+
+    forward = np.arange(34.0, 24.0, -0.25)
+    ends = _ends_of_border(border_points(forward, 0.1 * (forward - 24)))
+    dashes = dashes_at(*[(on_line(near), on_line(far))
+                         for near, far in ((20.5, 22), (17, 18.3), (13.5, 14.8))])
+    assert _without_border_pieces(dashes, ends) == dashes
+
+
+def test_the_nearest_piece_is_taken_first():
+    forward = np.arange(20.0, 6.0, -0.25)
+    ends = _ends_of_border(border_points(forward, np.full(len(forward), 10.0)))
+    farther_first = dashes_at(((23, 10), (23.6, 10)), ((21, 10), (21.6, 10)))
+    assert _without_border_pieces(farther_first, ends) == []
+
+
+def test_middle_of_a_half_turn_is_no_end_of_a_border():
+    angles = np.linspace(-np.pi / 2, np.pi / 2, 200)
+    turn = np.column_stack([16 + 4 * np.cos(angles), 4 * np.sin(angles)])
+    sides = [(forward, right) for forward in np.arange(15.9, 5.0, -0.25) for right in (-4, 4)]
+    dash = dashes_at(((24.3, -0.6), (24.4, 0.6)))
+    assert _without_border_pieces(dash, _ends_of_border(np.vstack([turn, sides]))) == dash

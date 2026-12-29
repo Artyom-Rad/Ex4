@@ -182,7 +182,22 @@ def _replace_part(line: np.ndarray, seen: np.ndarray) -> np.ndarray:
     # The rest is kept only if the new points really end on the old line.
     joins = last >= first and to_end[last] < config.MAP_JOIN_DISTANCE
     rest = line[last + 1:] if joins else np.empty((0, 2))
+    if len(rest) and len(seen) > 1 and _turns_away(seen, rest):
+        rest = np.empty((0, 2))
     return np.vstack([line[:first], seen, rest])
+
+
+def _turns_away(seen: np.ndarray, rest: np.ndarray) -> bool:
+    """True if the old rest does not go on like the new points.
+
+    A false dash can have bent the old line, and then a true one shows it.
+    """
+    # One short dash can be drawn at an odd angle, so more points are used if there are any.
+    count = config.MAP_REST_POINTS
+    ahead = seen[-1] - seen[-count:][0]
+    onward = rest[:count][-1] - seen[-1]
+    angle = math.atan2(ahead[0] * onward[1] - ahead[1] * onward[0], ahead @ onward)
+    return abs(angle) > math.radians(config.MAP_REST_ANGLE)
 
 
 def _evenly_spaced(line: np.ndarray) -> np.ndarray:

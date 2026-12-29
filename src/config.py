@@ -127,6 +127,16 @@ DASH_LENGTH_MAX = 8.0
 DASH_WIDTH_MAX = 1.7
 BORDER_LENGTH_MIN = 5.0     # shorter pieces that are no dashes are dirt
 
+# Far away a border gets thin and breaks into short pieces that look like dashes. On
+# board 5 such a piece twice bent the line the wrong way. A piece that continues the end
+# of a border like this is no dash.
+BORDER_GAP_MAX = 4.5        # from the end of the border to the piece, in cm
+BORDER_PIECE_MAX = 2.0      # longer pieces are kept as dashes
+BORDER_PIECE_ANGLE = 25.0   # largest change of direction, in degrees
+BORDER_END_LENGTH = 5.0     # the direction of the end is measured over these cm
+BORDER_END_SKIPPED = 1.5    # without the nearest ones, because the line is wide
+BORDER_END_ONE_SIDED = 0.8  # 1 at a true end, near 0 in the middle of a border
+
 # Rules for joining dashes to a chain. A cost is a gap in cm that grows with the
 # change of direction, so a gap to the side has to be smaller.
 DASH_COST_MAX = 5.5         # between two dashes
@@ -159,6 +169,8 @@ MAP_MEMORY = 1.8            # how long a line is remembered after it was seen
 RECORDED_VIDEO_MEMORY = 0.0
 MAP_POINT_STEP = 3          # every third border pixel is enough
 MAP_JOIN_DISTANCE = 2.5     # new points that end closer to the old line continue on it
+MAP_REST_ANGLE = 60.0       # but not if it turns away from them by more than this
+MAP_REST_POINTS = 4         # directions are measured over this many points of a line
 MAP_LINE_POINTS_MIN = 4     # a shorter line (one point for each cm) has no direction
 MAP_LINE_BEHIND = 25        # cm of the line that are kept behind the car
 MAP_BEND_LENGTH = 9         # the bend at the end of the line is measured over these cm
